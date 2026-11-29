@@ -275,3 +275,23 @@
   /* 预览面板顶部操作按钮 */
   .preview-actions > button { min-width: 40px; min-height: 40px; }
 }
+
+/* ---------- 移动端顶栏专项修正：横向溢出与紧凑化 ---------- */
+@media (max-width: 768px) {
+  /* 与 .app-main 的 12px padding 对齐；原 -48px 负边距在窄屏每侧越界 36px，
+     导致整页横向滚动。height 改 auto 防 flex-wrap 时内容被 52px 裁切。 */
+  .topbar { margin: 0 -12px; padding: 0 12px; height: auto; min-height: 52px; }
+  .topbar-actions { flex: 0 1 auto; min-width: 0; gap: 4px; }
+}
+@media (max-width: 480px) {
+  /* 极窄屏：面包屑只保留当前名称，状态胶囊保留指示点、隐去文字 */
+  .breadcrumb { flex: 1 1 auto; min-width: 0; }
+  .breadcrumb > span, .breadcrumb > svg { display: none; }
+  .breadcrumb strong { max-width: none; }
+  .api-status { font-size: 0; padding: 0 10px; gap: 0; }
+}
+
+/* ---------- 抽屉打开时锁定背景滚动（移动端标准交互） ---------- */
+@media (max-width: 1024px) {
+  body:has(.sidebar.is-open) { overflow: hidden; }
+}
