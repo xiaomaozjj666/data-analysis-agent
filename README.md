@@ -22,7 +22,7 @@
 .\scripts\build-desktop.ps1                     # 首次编译 desktop-app\Data Analysis Agent.exe
 # 编译完成后直接双击 desktop-app\Data Analysis Agent.exe 打开；加 -DesktopShortcut 可创建桌面快捷方式
 
-# 方式二：传统开发脚本一键启动（自动建虚拟环境、装依赖并打开浏览器）
+# 方式二：双击 .\run.bat（已编译桌面端时直接无参直启原生程序；传入参数或未编译时走 run.ps1 开发模式开浏览器）
 .\run.bat
 ```
 
@@ -152,8 +152,8 @@ flowchart LR
 - 独立窗口、专属图标、无黑框终端；关闭窗口时通过 Windows Job Object 自动清理后台服务进程，不留残留进程；
 - 可直接右键固定到任务栏或开始菜单。前端源码修改后，运行 `.\scripts\build-desktop.ps1 -RebuildFrontend` 刷新即可。
 
-### 脚本一键启动（Windows 开发模式）
-双击 `run.bat`。首次运行会自动创建虚拟环境、安装后端依赖并 `npm install`，随后分别启动（脚本会打印实际地址并自动打开浏览器）：
+### 脚本一键启动（Windows 开发模式 / 统一入口）
+双击 `run.bat`：若本地已编译 `desktop-app\Data Analysis Agent.exe` 且无参数运行，会直接启动原生桌面程序；传入参数（如 `-NoBrowser`）或未编译桌面端时，会调用 `run.ps1` 自动创建虚拟环境、安装依赖并打开浏览器（脚本会打印实际地址）：
 
 - 前端：默认 http://127.0.0.1:5173；5173 被占用时自动在 5173–5182 间选可用端口
 - 后端 API：默认 http://127.0.0.1:8000；8000 被占用时自动在 8000–8009 间选可用端口
