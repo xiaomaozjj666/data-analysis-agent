@@ -149,7 +149,7 @@ flowchart LR
 
 双击 `desktop-app\Data Analysis Agent.exe` 即可像常规软件一样打开：
 - 自动加载 `.env`，以 FastAPI 单端口直接托管 `frontend/dist`（无需额外起 Vite 进程），默认选用独立桌面端口 `18000`；
-- 独立窗口、专属图标、无黑框终端；关闭窗口时通过 Windows Job Object 自动清理后台服务进程，不留残留进程；
+- 独立窗口、Windows 11 深色标题栏、专属图标、无黑框终端；默认单实例（重复打开自动唤起已有窗口，传入 `--new-window` 可多开），关闭窗口时通过 Windows Job Object 自动清理后台服务进程，不留残留进程；
 - 可直接右键固定到任务栏或开始菜单。前端源码修改后，运行 `.\scripts\build-desktop.ps1 -RebuildFrontend` 刷新即可。
 
 ### 脚本一键启动（Windows 开发模式 / 统一入口）
@@ -406,11 +406,11 @@ C2,East,30.00,2026-12-31
 C3,East,40.00,2027-01-05
 ```
 
-验收命令（仓库根目录；本机实测 29 passed）：
+验收命令（仓库根目录；本机实测 30 passed）：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest tests/test_audit_schema.py -q
-# 29 passed
+# 30 passed
 ```
 
 把上面的 JSON 存为 `$env:TEMP\audit-schema-demo\audit_schema.json`、数据存为

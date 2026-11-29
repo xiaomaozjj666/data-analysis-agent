@@ -83,6 +83,7 @@ data-agent-eval = "data_agent.evalkit.cli:main"
 where = ["src"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q --disable-warnings"
 markers = ["ci_required: 标记需要 CI 环境才能运行的用例（本地缺依赖时条件跳过）"]
