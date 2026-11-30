@@ -1231,4 +1231,97 @@ describe("App 行为", () => {
     fireEvent.click(await screen.findByRole("button", { name: "exit-session" }));
     expect(container.querySelector(".app-main.is-empty")).toBeTruthy();
   });
+
+  it("移动端抽屉锁定 body 滚动、拦阻遮罩 wheel/touchmove 并在关闭时还原 scrollY", async () => {
+    const scrollToSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(window, "scrollY", { value: 240, configurable: true });
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    const { container } = await renderApp();
+    await loadSample();
+
+    fireEvent.click(screen.getByRole("button", { name: "打开侧边栏" }));
+    expect(document.documentElement.classList.contains("sidebar-drawer-open")).toBe(true);
+    expect(document.body.classList.contains("sidebar-drawer-open")).toBe(true);
+    expect(document.body.style.position).toBe("fixed");
+    expect(document.body.style.top).toBe("-240px");
+    expect(document.body.style.overflow).toBe("hidden");
+
+    const overlay = container.querySelector(".sidebar-overlay") as HTMLDivElement;
+    expect(overlay).toBeTruthy();
+    const wheelEvt = new WheelEvent("wheel", { deltaY: 600, cancelable: true });
+    overlay.dispatchEvent(wheelEvt);
+    expect(wheelEvt.defaultPrevented).toBe(true);
+
+    const touchEvt = new Event("touchmove", { cancelable: true });
+    overlay.dispatchEvent(touchEvt);
+    expect(touchEvt.defaultPrevented).toBe(true);
+
+    fireEvent.click(overlay);
+    expect(document.documentElement.classList.contains("sidebar-drawer-open")).toBe(false);
+    expect(document.body.classList.contains("sidebar-drawer-open")).toBe(false);
+    expect(document.body.style.position).toBe("");
+    expect(document.body.style.top).toBe("");
+    expect(scrollToSpy).toHaveBeenCalledWith(0, 240);
+    Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+    Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true });
+  });
+
+  it("视口从移动端实时 resize 回桌面端时自动关闭抽屉并释放滚动锁与遮罩", async () => {
+    let mobileMatches = true;
+    const changeListeners = new Set<(event: MediaQueryListEvent) => void>();
+    const matchMediaMock = vi.fn((query: string) => ({
+      matches: query === "(max-width: 1024px)" ? mobileMatches : false,
+      media: query,
+      onchange: null,
+      addEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+        changeListeners.add(cb);
+      },
+      removeEventListener: (_type: string, cb: (event: MediaQueryListEvent) => void) => {
+        changeListeners.delete(cb);
+      },
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    vi.stubGlobal("matchMedia", matchMediaMock);
+    const { container } = await renderApp();
+    await loadSample();
+
+    fireEvent.click(screen.getByRole("button", { name: "打开侧边栏" }));
+    expect(container.querySelector(".sidebar-overlay")).toBeTruthy();
+    expect(document.documentElement.classList.contains("sidebar-drawer-open")).toBe(true);
+
+    // 模拟拉宽至 1440px 桌面端（触发 matchMedia change）
+    mobileMatches = false;
+    await act(async () => {
+      for (const listener of changeListeners) {
+        listener({ matches: false, media: "(max-width: 1024px)" } as MediaQueryListEvent);
+      }
+    });
+    expect(container.querySelector(".sidebar-overlay")).toBeNull();
+    expect(document.documentElement.classList.contains("sidebar-drawer-open")).toBe(false);
+    expect(document.body.style.position).toBe("");
+    expect(container.querySelector(".sidebar")?.classList.contains("is-open")).toBe(false);
+  });
+
+  it("顶栏服务状态标记在线/离线语义类且替换数据按钮提供无障碍标签", async () => {
+    const first = await renderApp();
+    await loadSample();
+    const onlinePill = first.container.querySelector(".api-status");
+    expect(onlinePill).toHaveClass("is-online");
+    expect(onlinePill).toHaveAttribute("title", "服务正常");
+    const changeBtn = screen.getByRole("button", { name: "替换数据" });
+    expect(changeBtn).toHaveAttribute("title", "替换数据");
+    first.unmount();
+    resetStores();
+
+    const second = await renderApp((url, options) => {
+      if (url.startsWith("/api/settings")) return Promise.reject(new Error("offline"));
+      return baseApi(url, options);
+    });
+    const offlinePill = second.container.querySelector(".api-status");
+    expect(offlinePill).toHaveClass("is-offline");
+    expect(offlinePill).toHaveTextContent("连接中");
+    second.unmount();
+  });
 });

@@ -41,9 +41,11 @@
   .app-main { padding: 0 12px 36px; }
   .topbar { height: 52px; border-radius: 0; box-shadow: none; }
   .breadcrumb strong { max-width: 42vw; }
-  .dataset-header { min-height: 78px; }
-  .dataset-header h1 { max-width: 60vw; font-size: var(--text-xl); }
-  .change-file { width: 34px; gap: 0; padding: 0; justify-content: center; font-size: 0; }
+  .dataset-header { min-height: 78px; gap: 12px; }
+  .dataset-header > div { min-width: 0; flex: 1 1 auto; }
+  .dataset-header h1 { max-width: 100%; min-width: 0; font-size: var(--text-xl); white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .change-file { width: 36px; height: 36px; flex: 0 0 auto; flex-shrink: 0; gap: 0; padding: 0; justify-content: center; font-size: 0; }
+  .change-file svg { flex-shrink: 0; }
   .metrics-band { grid-template-columns: 1fr 1fr; }
   .metric { min-height: 66px; padding: 10px 14px; border-bottom: 1px solid var(--border-muted); }
   .metric:first-child { padding-left: 14px; }
@@ -161,7 +163,7 @@
   .empty-workspace { margin: 0 -12px; }
 
   /* topbar 高度减小并允许换行，避免操作区挤压标题 */
-  .topbar { flex-wrap: wrap; height: 52px; }
+  .topbar { flex-wrap: nowrap; height: 52px; }
 
   /* 面包屑字号缩小 */
   .breadcrumb { font-size: var(--text-xs); }
@@ -289,12 +291,13 @@
 
 /* ---------- 移动端顶栏、触控目标与标签页专项修正 ---------- */
 @media (max-width: 768px) {
-  /* 与 .app-main 的 12px padding 对齐；原 -48px 负边距在窄屏每侧越界 36px，
-     导致整页横向滚动。height 改 auto 防 flex-wrap 时内容被 52px 裁切。 */
-  .topbar { margin: 0 -12px; padding: 0 12px; height: auto; min-height: 52px; gap: 10px; }
-  .topbar-actions { flex: 0 1 auto; min-width: 0; gap: 6px; }
+  /* 与 .app-main 的 12px padding 对齐，保持单行顶栏（52px）不折行、零横向溢出。 */
+  .topbar { margin: 0 -12px; padding: 0 12px; height: 52px; min-height: 52px; flex-wrap: nowrap; gap: 8px; }
+  .breadcrumb { flex: 1 1 0%; min-width: 0; overflow: hidden; }
+  .breadcrumb strong { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-actions { flex: 0 0 auto; flex-wrap: nowrap; min-width: 0; gap: 6px; }
   .topbar-action,
-  .sidebar-toggle { min-width: 38px; min-height: 38px; }
+  .sidebar-toggle { width: 36px; height: 36px; min-width: 36px; min-height: 36px; }
   .preset-row button { min-height: 36px; padding-inline: 12px; }
   .history-action-btn { width: 30px; height: 30px; }
   .history-list li:has(.history-actions) > button { padding-right: 100px; }
@@ -303,12 +306,14 @@
   .demo-brief,
   .app-main [role="tabpanel"] { scroll-margin-top: 68px; }
 }
-@media (max-width: 480px) {
-  /* 极窄屏：面包屑只保留当前名称，状态胶囊保留指示点、隐去文字 */
-  .breadcrumb { flex: 1 1 auto; min-width: 0; }
+@media (max-width: 640px) {
+  /* 手机端顶栏单行紧凑：面包屑仅保留当前名称并省略截断；
+     服务健康时隐藏状态胶囊，消除孤立无字状态点，仅离线/连接中展示简洁提示。 */
   .breadcrumb > span, .breadcrumb > svg { display: none; }
-  .breadcrumb strong { max-width: none; }
-  .api-status { font-size: 0; padding: 0 8px; gap: 0; }
+  .api-status.is-online { display: none; }
+  .api-status.is-offline { font-size: 11px; padding: 0 4px; gap: 4px; white-space: nowrap; }
+}
+@media (max-width: 480px) {
   /* 5 个工作区 Tab 保持单行，不出现中文逐字竖折 */
   .tabs { gap: 8px; }
   .tabs button { padding-inline: 6px; margin-inline: 0; font-size: var(--text-xs); gap: 5px; }
@@ -321,6 +326,7 @@
   html:has(.sidebar.is-open) {
     overflow: hidden;
     overscroll-behavior: none;
+    height: 100%;
   }
   body.sidebar-drawer-open,
   body:has(.sidebar.is-open) {
@@ -328,11 +334,16 @@
     overscroll-behavior: none;
     touch-action: none;
   }
+  body.sidebar-drawer-open .app-shell,
+  body:has(.sidebar.is-open) .app-shell {
+    overscroll-behavior: none;
+  }
   body.sidebar-drawer-open .app-main,
   body:has(.sidebar.is-open) .app-main {
     pointer-events: none;
     touch-action: none;
     overscroll-behavior: none;
+    overflow: hidden;
   }
   .sidebar-overlay {
     touch-action: none;
@@ -341,5 +352,16 @@
   .sidebar {
     touch-action: pan-y;
     overscroll-behavior: contain;
+  }
+}
+
+/* 桌面断点恢复：实时 resize 从移动端回到宽屏时立即清除抽屉位移与遮罩，零残留偏移。 */
+@media (min-width: 1025px) {
+  .sidebar {
+    transform: none;
+    transition: none;
+  }
+  .sidebar-overlay {
+    display: none !important;
   }
 }

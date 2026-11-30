@@ -321,6 +321,8 @@ function App() {
   // sidebarToggleRef 用于 Esc 关闭抽屉后把焦点还给触发按钮。
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const sidebarOverlayRef = useRef<HTMLDivElement>(null);
+  const lockedScrollYRef = useRef<number | null>(null);
 
   // 体验简报载入后，把焦点送到「简报核验」Tab 面板，让键盘用户从
   // 空状态一键进入核验流程（而不是落在被卸载的上传按钮上）。
@@ -344,14 +346,115 @@ function App() {
     [setActiveTab],
   );
 
+  // 移动端抽屉断点（与 responsive.css @media (max-width: 1024px) 保持一致）。
+  const isMobileDrawerViewport = useCallback(() => {
+    if (typeof window === "undefined") return false;
+    if (typeof window.matchMedia === "function") {
+      return window.matchMedia("(max-width: 1024px)").matches;
+    }
+    return window.innerWidth <= 1024;
+  }, []);
+
+  // 抽屉打开时锁定背景滚动：CSS 类 + body position:fixed 保留 scrollY，
+  // 关闭或卸载时精确还原，确保滚轮/触控在遮罩层上产生 0px 穿透漂移。
   useEffect(() => {
-    document.documentElement.classList.toggle("sidebar-drawer-open", sidebarOpen);
-    document.body.classList.toggle("sidebar-drawer-open", sidebarOpen);
+    if (!sidebarOpen) {
+      document.documentElement.classList.remove("sidebar-drawer-open");
+      document.body.classList.remove("sidebar-drawer-open");
+      return;
+    }
+    if (!isMobileDrawerViewport()) {
+      setSidebarOpen(false);
+      return;
+    }
+    const scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    lockedScrollYRef.current = scrollY;
+    const prev = {
+      position: document.body.style.position,
+      top: document.body.style.top,
+      left: document.body.style.left,
+      right: document.body.style.right,
+      width: document.body.style.width,
+      overflow: document.body.style.overflow,
+    };
+    document.documentElement.classList.add("sidebar-drawer-open");
+    document.body.classList.add("sidebar-drawer-open");
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.left = "0";
+    document.body.style.right = "0";
+    document.body.style.width = "100%";
+    document.body.style.overflow = "hidden";
     return () => {
       document.documentElement.classList.remove("sidebar-drawer-open");
       document.body.classList.remove("sidebar-drawer-open");
+      document.body.style.position = prev.position;
+      document.body.style.top = prev.top;
+      document.body.style.left = prev.left;
+      document.body.style.right = prev.right;
+      document.body.style.width = prev.width;
+      document.body.style.overflow = prev.overflow;
+      const restoreY = lockedScrollYRef.current;
+      lockedScrollYRef.current = null;
+      if (restoreY != null && restoreY > 0 && typeof window.scrollTo === "function") {
+        try {
+          window.scrollTo(0, restoreY);
+        } catch {
+          // jsdom 等无滚动环境忽略
+        }
+      }
+    };
+  }, [sidebarOpen, isMobileDrawerViewport]);
+
+  // 遮罩层非被动 wheel/touchmove 拦阻：彻底阻止滚轮与触控穿透到背景 <main>，
+  // 同时完全不影响 .sidebar / .history-scroll 内部正常滚动。
+  useEffect(() => {
+    const overlay = sidebarOverlayRef.current;
+    if (!sidebarOpen || !overlay) return;
+    const preventOverlayScroll = (event: Event) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    overlay.addEventListener("wheel", preventOverlayScroll, { passive: false });
+    overlay.addEventListener("touchmove", preventOverlayScroll, { passive: false });
+    return () => {
+      overlay.removeEventListener("wheel", preventOverlayScroll);
+      overlay.removeEventListener("touchmove", preventOverlayScroll);
     };
   }, [sidebarOpen]);
+
+  // 视口从移动端（≤1024px）实时拉宽回桌面端时，自动关闭抽屉并释放滚动锁与遮罩。
+  useEffect(() => {
+    const closeIfDesktop = () => {
+      if (!isMobileDrawerViewport()) {
+        setSidebarOpen(false);
+      }
+    };
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(max-width: 1024px)")
+        : null;
+    const onMediaChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) setSidebarOpen(false);
+    };
+    if (media) {
+      if (typeof media.addEventListener === "function") {
+        media.addEventListener("change", onMediaChange);
+      } else if (typeof media.addListener === "function") {
+        media.addListener(onMediaChange);
+      }
+    }
+    window.addEventListener("resize", closeIfDesktop);
+    return () => {
+      if (media) {
+        if (typeof media.removeEventListener === "function") {
+          media.removeEventListener("change", onMediaChange);
+        } else if (typeof media.removeListener === "function") {
+          media.removeListener(onMediaChange);
+        }
+      }
+      window.removeEventListener("resize", closeIfDesktop);
+    };
+  }, [isMobileDrawerViewport]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -1358,6 +1461,7 @@ function App() {
       </aside>
       {sidebarOpen && (
         <div
+          ref={sidebarOverlayRef}
           className="sidebar-overlay"
           onClick={() => setSidebarOpen(false)}
           aria-hidden="true"
@@ -1392,8 +1496,12 @@ function App() {
             <strong>{sessionDisplayTitle || t("shell.untitled")}</strong>
           </div>
           <div className="topbar-actions">
-            <div className="api-status">
-              <i className={settings ? "online" : ""} />
+            <div
+              className={`api-status${settings ? " is-online" : " is-offline"}`}
+              role="status"
+              title={settings ? t("shell.serviceOk") : t("shell.serviceConnecting")}
+            >
+              <i className={settings ? "online" : ""} aria-hidden="true" />
               {settings ? t("shell.serviceOk") : t("shell.serviceConnecting")}
             </div>
             {/* 命令面板入口：点击等价于 Cmd+K，给不熟悉快捷键的用户一个可见入口。
@@ -1580,8 +1688,10 @@ function App() {
                 type="button"
                 className="change-file"
                 onClick={() => fileInput.current?.click()}
+                title={t("shell.replaceData")}
+                aria-label={t("shell.replaceData")}
               >
-                <RefreshCw size={14} />
+                <RefreshCw size={14} aria-hidden="true" />
                 {t("shell.replaceData")}
               </button>
             </section>
