@@ -6,6 +6,7 @@
 @media (max-width: 1040px) {
   .app-shell { grid-template-columns: 248px minmax(0, 1fr); }
   .app-main { padding-inline: 28px; }
+  .topbar { margin: 0 -28px; padding: 0 28px; }
   /* 空状态负 margin 与 padding-inline 对齐，避免横向溢出 */
   .empty-workspace { margin: 0 -28px; }
   .analysis-grid { grid-template-columns: minmax(0, 1fr) 296px; gap: 22px; }
@@ -13,8 +14,8 @@
 }
 
 @media (max-width: 820px) {
-  .analysis-grid { grid-template-columns: 1fr; }
-  .chart-grid { grid-template-columns: 1fr; }
+  .analysis-grid { grid-template-columns: minmax(0, 1fr); }
+  .chart-grid { grid-template-columns: minmax(0, 1fr); }
   .plan-panel { position: static; }
   /* 负 margin 与 .app-main 的 padding-inline 对齐（28px），
      否则空状态比视口宽产生横向滚动 */
@@ -27,8 +28,8 @@
   .app-shell { display: block; }
   /* 侧栏在 ≤1024 已改为抽屉（见文件后部），这里不再重复定义 width/position，
      否则两套规则在同一断点内互相覆盖、后置者静默生效。 */
-  .wordmark { height: 34px; padding-inline: 2px; }
-  .new-analysis { position: absolute; top: 10px; right: 14px; width: auto; height: 34px; margin: 0; padding: 0 10px; }
+  .wordmark { height: 42px; padding-inline: 4px; }
+  .new-analysis { width: 100%; height: 40px; margin-top: 10px; }
   .sidebar-section { margin-top: 14px; }
   .sidebar-spacer { display: none; }
   .provider-block { margin-top: 10px; }
@@ -49,7 +50,7 @@
   .metric:nth-child(2) { border-right: 0; }
   .metric:nth-child(3), .metric:nth-child(4) { border-bottom: 0; }
   .metric strong { font-size: var(--text-xl); }
-  .tabs { gap: 20px; }
+  .tabs { gap: 12px; }
   .analysis-grid { gap: 18px; padding-top: 18px; }
   .task-heading { padding: 14px 14px 0; }
   .task-heading h2 { font-size: var(--text-md); }
@@ -76,8 +77,10 @@
   .chart-edit-panel button { width: 100%; }
   .column-list > div { grid-template-columns: minmax(130px, 1fr) 85px 64px; gap: 7px; }
   .report-body { padding: 18px 16px 22px; max-height: 560px; }
-  .report-meta { padding: 0 14px; }
-  .report-copy { height: 26px; padding: 0 8px; font-size: var(--text-xs); }
+  .report-meta { padding: 10px 14px; gap: 8px 10px; }
+  .report-title { flex: 1 1 100%; }
+  .report-actions { width: 100%; gap: 6px; }
+  .report-copy, .report-audit { height: 28px; padding: 0 9px; font-size: var(--text-xs); }
   /* 移动端 sidebar 文件名不再被限宽，允许撑满到换行。 */
   .dataset-button strong { max-width: none; }
   /* 负 margin 与 .app-main 的 12px padding 对齐，消除空状态横向溢出 */
@@ -100,11 +103,12 @@
 
 /* ---------- 1. 平板断点（max-width: 1024px） ---------- */
 @media (max-width: 1024px) {
-  /* 侧栏切换按钮在平板及以下显示 */
+  /* 侧栏切换按钮与抽屉内关闭按钮在平板及以下显示 */
   .sidebar-toggle { display: inline-flex; }
+  .sidebar-close { display: inline-flex; }
 
   /* app-shell 由双栏改为单列布局 */
-  .app-shell { grid-template-columns: 1fr; }
+  .app-shell { grid-template-columns: minmax(0, 1fr); }
 
   /* sidebar 改为可隐藏的抽屉：transform 滑出视口（GPU 加速），加 .is-open 时滑入 */
   .sidebar {
@@ -112,6 +116,7 @@
     left: 0;
     top: 0;
     height: 100vh;
+    height: 100dvh;
     width: 280px;
     z-index: 100;
     transform: translateX(-100%);
@@ -135,15 +140,16 @@
     pointer-events: auto;
   }
 
-  /* main 区域 padding 收窄到 16px */
+  /* main 区域 padding 收窄到 16px，顶栏负 margin 同步对齐避免 x:-32 横向溢出 */
   .app-main { padding: 0 16px 48px; }
+  .topbar { margin: 0 -16px; padding: 0 16px; }
 
   /* 空状态负 margin 与 app-main 的 16px padding 对齐（≤1040 的 -28px
      规则在这里会各侧多出 12px，导致空状态比视口宽出 24px 出现横向滚动） */
   .empty-workspace { margin: 0 -16px; }
 
-  /* analysis-grid 由双列改为单列堆叠 */
-  .analysis-grid { grid-template-columns: 1fr; }
+  /* analysis-grid 由双列改为单列堆叠，minmax(0, 1fr) 防止子项撑宽视口 */
+  .analysis-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- 2. 手机断点（max-width: 768px） ---------- */
@@ -274,24 +280,66 @@
 
   /* 预览面板顶部操作按钮 */
   .preview-actions > button { min-width: 40px; min-height: 40px; }
+
+  /* 侧栏关闭按钮与历史条目操作按钮：保证触屏舒适点击尺寸 */
+  .sidebar-close { min-width: 40px; min-height: 40px; }
+  .history-action-btn { width: 34px; height: 34px; }
+  .history-list li:has(.history-actions) > button { padding-right: 112px; }
 }
 
-/* ---------- 移动端顶栏专项修正：横向溢出与紧凑化 ---------- */
+/* ---------- 移动端顶栏、触控目标与标签页专项修正 ---------- */
 @media (max-width: 768px) {
   /* 与 .app-main 的 12px padding 对齐；原 -48px 负边距在窄屏每侧越界 36px，
      导致整页横向滚动。height 改 auto 防 flex-wrap 时内容被 52px 裁切。 */
-  .topbar { margin: 0 -12px; padding: 0 12px; height: auto; min-height: 52px; }
-  .topbar-actions { flex: 0 1 auto; min-width: 0; gap: 4px; }
+  .topbar { margin: 0 -12px; padding: 0 12px; height: auto; min-height: 52px; gap: 10px; }
+  .topbar-actions { flex: 0 1 auto; min-width: 0; gap: 6px; }
+  .topbar-action,
+  .sidebar-toggle { min-width: 38px; min-height: 38px; }
+  .preset-row button { min-height: 36px; padding-inline: 12px; }
+  .history-action-btn { width: 30px; height: 30px; }
+  .history-list li:has(.history-actions) > button { padding-right: 100px; }
+  .dataset-header,
+  .section-title,
+  .demo-brief,
+  .app-main [role="tabpanel"] { scroll-margin-top: 68px; }
 }
 @media (max-width: 480px) {
   /* 极窄屏：面包屑只保留当前名称，状态胶囊保留指示点、隐去文字 */
   .breadcrumb { flex: 1 1 auto; min-width: 0; }
   .breadcrumb > span, .breadcrumb > svg { display: none; }
   .breadcrumb strong { max-width: none; }
-  .api-status { font-size: 0; padding: 0 10px; gap: 0; }
+  .api-status { font-size: 0; padding: 0 8px; gap: 0; }
+  /* 5 个工作区 Tab 保持单行，不出现中文逐字竖折 */
+  .tabs { gap: 8px; }
+  .tabs button { padding-inline: 6px; margin-inline: 0; font-size: var(--text-xs); gap: 5px; }
+  .report-copy, .report-audit { padding: 0 8px; gap: 4px; }
 }
 
-/* ---------- 抽屉打开时锁定背景滚动（移动端标准交互） ---------- */
+/* ---------- 抽屉打开时锁定真正滚动容器（html + body + app-main），防止移动端穿透滚动 ---------- */
 @media (max-width: 1024px) {
-  body:has(.sidebar.is-open) { overflow: hidden; }
+  html.sidebar-drawer-open,
+  html:has(.sidebar.is-open) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  body.sidebar-drawer-open,
+  body:has(.sidebar.is-open) {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+  body.sidebar-drawer-open .app-main,
+  body:has(.sidebar.is-open) .app-main {
+    pointer-events: none;
+    touch-action: none;
+    overscroll-behavior: none;
+  }
+  .sidebar-overlay {
+    touch-action: none;
+    overscroll-behavior: none;
+  }
+  .sidebar {
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+  }
 }

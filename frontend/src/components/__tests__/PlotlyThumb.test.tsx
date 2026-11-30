@@ -147,6 +147,32 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect((layout.hoverlabel as { bgcolor: string }).bgcolor).toBe("#10151f");
   });
 
+  it("暗色模式下提亮极深色线条与色板，防止预分析折线图在暗底隐形", () => {
+    const darkLineFig = {
+      data: [
+        {
+          type: "scatter",
+          mode: "lines+markers",
+          x: ["1月", "2月", "3月"],
+          y: [100, 180, 240],
+          line: { color: "#18181b", width: 2 },
+          marker: { color: "#18181b" },
+        },
+      ],
+      layout: {
+        colorway: ["#18181b", "#0f766e"],
+      },
+    };
+    const { data, layout } = simplifyPlotlyForThumb(darkLineFig, true);
+    const trace = data[0] as { line: { color: string }; marker: { color: string } };
+    expect(trace.line.color).toBe("#e4e4e7");
+    expect(trace.marker.color).toBe("#e4e4e7");
+    expect((layout.colorway as string[])[0]).toBe("#e4e4e7");
+    expect((layout.colorway as string[])[1]).toBe("#0f766e");
+    // 原 figure 不被污染
+    expect(darkLineFig.data[0].line.color).toBe("#18181b");
+  });
+
   it("普通图也去掉图内按钮（迷你图不是交互目标）", () => {
     const figure = {
       data: [{ type: "scatter", x: [1, 2, 3], y: [1, 2, 3], mode: "markers" }],
@@ -373,5 +399,26 @@ describe("PlotlyThumb component", () => {
     );
     // 失败后不渲染 plotly（newPlot 不应被调用），回退组件接管
     await waitFor(() => expect(plotlyModule.newPlot).not.toHaveBeenCalled());
+  });
+
+  it("previewUrl 变化时重新拉取新图表数据", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ...figureResponse,
+          data: [{ type: "scatter", x: [1], y: [url.includes("second") ? 99 : 1] }],
+        }),
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(
+      <PlotlyThumb previewUrl="/api/sessions/x/artifacts/first.html/preview" alt="图一" />,
+    );
+    await waitFor(() => expect(plotlyModule.newPlot).toHaveBeenCalledTimes(1));
+
+    rerender(<PlotlyThumb previewUrl="/api/sessions/x/artifacts/second.html/preview" alt="图二" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(plotlyModule.newPlot).toHaveBeenCalledTimes(2));
   });
 });

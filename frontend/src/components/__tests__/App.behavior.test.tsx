@@ -54,11 +54,13 @@ vi.mock("../../components/TaskBox", () => ({
   default: (props: {
     task?: string;
     running?: boolean;
+    configured?: boolean;
     onTaskChange?: (value: string) => void;
     onRun?: () => void;
     onStop?: () => void;
     onFocusPlan?: () => void;
     onRunPlanReview?: () => void;
+    onOpenSettings?: () => void;
   }) => (
     <div data-testid="task-box">
       <input
@@ -70,6 +72,9 @@ vi.mock("../../components/TaskBox", () => ({
       <button type="button" onClick={props.onStop}>stop-task</button>
       <button type="button" onClick={props.onFocusPlan}>focus-plan</button>
       <button type="button" onClick={props.onRunPlanReview}>run-plan-review</button>
+      {!props.configured && props.onOpenSettings && (
+        <button type="button" onClick={props.onOpenSettings}>配置 API Key</button>
+      )}
     </div>
   ),
 }));
@@ -194,6 +199,7 @@ vi.mock("../../components/PlanPanel", () => ({
 }));
 
 import App from "../../App";
+import { SALES_BRIEF_TASK } from "../../constants";
 import { useAnalysisStore, useAuthStore, useBusyStore, useChatStore, useConfigStore, useErrorStore, useHistoryStore, useKeyStore, useReasoningStore, useRetryStore, useSessionStore, useTimerStore, useToolTraceStore, useUIStore } from "../../store/useAppStore";
 import { ApiError } from "../../utils/api";
 
@@ -521,17 +527,20 @@ describe("App 行为", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("采纳候选数据集失败：写入失败");
   });
 
-  it("Tab 切换与侧栏开关", async () => {
+  it("Tab 切换与侧栏开关（未切到简报核验时不挂载 SalesAudit）", async () => {
     const { container } = await renderApp();
     await loadSample();
     expect(screen.getByTestId("dataset-overview")).toBeInTheDocument();
+    // 离开简报核验 Tab 时不挂载隐藏的 SalesAudit，避免自动触发 404 请求
+    expect(screen.queryByTestId("sales-audit")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /数据/ }));
     expect(await screen.findByTestId("data-table")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /简报核验/ }));
-    expect(screen.getByTestId("sales-audit")).toBeInTheDocument();
+    expect(await screen.findByTestId("sales-audit")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: /评论/ }));
     expect(container.querySelector("#tabpanel-comments")).toBeTruthy();
+    expect(screen.queryByTestId("sales-audit")).not.toBeInTheDocument();
 
     const toggle = screen.getByRole("button", { name: "打开侧边栏" });
     fireEvent.click(toggle);
@@ -883,12 +892,63 @@ describe("App 行为", () => {
     expect(useAppStoreForTest().activeTab).toBe("analysis");
   });
 
-  it("需要访问码时展示访问门禁", async () => {
+  it("需要访问码时展示访问门禁，通过后平滑重拉配置而不刷新整页", async () => {
+    let authed = false;
     await renderApp((url, options) => {
-      if (url.startsWith("/api/auth")) return Promise.resolve({ required: true, authenticated: false });
+      if (url.startsWith("/api/auth")) {
+        return Promise.resolve({
+          required: true,
+          authenticated: authed,
+          role: authed ? "admin" : null,
+        });
+      }
       return baseApi(url, options);
     });
     expect(await screen.findByTestId("access-gate")).toBeInTheDocument();
+
+    authed = true;
+    fireEvent.click(screen.getByRole("button", { name: "gate-pass" }));
+    expect(await screen.findByTestId("empty-workspace")).toBeInTheDocument();
+    expect(useAuthStore.getState().authenticated).toBe(true);
+    expect(useAuthStore.getState().authRole).toBe("admin");
+
+    // 点击侧栏退出登录 / 切换令牌：调用后端登出并平滑退回 AccessGate
+    const logoutBtn = screen.getByRole("button", { name: /退出登录/ });
+    expect(logoutBtn).toHaveTextContent("管理员");
+    fireEvent.click(logoutBtn);
+    expect(await screen.findByTestId("access-gate")).toBeInTheDocument();
+    expect(useAuthStore.getState().authenticated).toBe(false);
+    expect(useAuthStore.getState().authRole).toBeNull();
+    expect(useSessionStore.getState().session).toBeNull();
+    expect(useHistoryStore.getState().history).toEqual([]);
+  });
+
+  it("重命名会话后侧栏数据卡、面包屑与数据集标题均优先展示 title", async () => {
+    await renderApp((url, options) => {
+      if (url === "/api/sessions/s2") {
+        return Promise.resolve(
+          sessionPayload({
+            id: "s2",
+            filename: "old.csv",
+            title: "华东季度复盘",
+          }),
+        );
+      }
+      return baseApi(url, options);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "open-s2" }));
+    expect(await screen.findByRole("heading", { name: "华东季度复盘" })).toBeInTheDocument();
+    const matches = screen.getAllByText("华东季度复盘");
+    // 侧栏数据卡 + 顶栏面包屑 + 主区 h1 共 3 处
+    expect(matches.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("未配置 API Key 时提示条提供可点击的配置按钮直接打开模型设置", async () => {
+    await renderApp();
+    await loadSample();
+    const cta = screen.getByRole("button", { name: "配置 API Key" });
+    fireEvent.click(cta);
+    expect(useKeyStore.getState().keyOpen).toBe(true);
   });
 
   it("侧栏滑动手势关闭抽屉", async () => {
@@ -1054,7 +1114,13 @@ describe("App 行为", () => {
     );
   });
 
-  it("消息编辑重发会截断后续对话并把新文本写回输入框", async () => {
+  it("消息编辑重发会截断后续对话并立即以新文本提交追问", async () => {
+    const streamFetch = vi.fn((..._args: unknown[]) =>
+      Promise.resolve(
+        new Response('event: chat_done\ndata: {"response":"已重发回答"}\n\n', { status: 200 }),
+      ),
+    );
+    vi.stubGlobal("fetch", streamFetch);
     await renderApp((url, options) => {
       if (url === "/api/sessions/s2") {
         return Promise.resolve(
@@ -1070,7 +1136,17 @@ describe("App 行为", () => {
     fireEvent.click(await screen.findByRole("button", { name: "open-s2" }));
     await screen.findByTestId("conversation");
     fireEvent.click(screen.getByRole("button", { name: "edit-followup" }));
-    expect(screen.getByLabelText("followup-input")).toHaveValue("改后的问题");
+    await waitFor(() =>
+      expect(
+        streamFetch.mock.calls.some(
+          (call) =>
+            String(call[0]).includes("/api/sessions/s2/chat/stream") &&
+            String((call[1] as RequestInit | undefined)?.body).includes("改后的问题"),
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(useChatStore.getState().chatRunning).toBe(false));
+    expect(useChatStore.getState().followUps[0]).toEqual({ role: "user", content: "改后的问题" });
   });
 
   it("额外文件事件按顺序创建会话", async () => {
@@ -1144,7 +1220,7 @@ describe("App 行为", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /简报核验/ }));
     fireEvent.click(await screen.findByRole("button", { name: "prepare-draft" }));
-    expect(useAnalysisStore.getState().task).toBe("核验任务");
+    expect(useAnalysisStore.getState().task).toBe(SALES_BRIEF_TASK);
     expect(useAppStoreForTest().activeTab).toBe("analysis");
   });
 

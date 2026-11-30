@@ -72,8 +72,10 @@ describe("HistoryPanel", () => {
     expect(screen.queryByText("today.csv")).toBeNull();
   });
 
-  it("展开后按时间分组展示会话与状态", () => {
-    renderPanel();
+  it("展开后按时间分组展示会话与状态，并放入独立滚动容器", () => {
+    const { container } = renderPanel();
+    expect(container.querySelector(".history-section.is-expanded")).toBeTruthy();
+    expect(container.querySelector(".history-scroll")).toBeTruthy();
     expect(screen.getByText("今天")).toBeInTheDocument();
     expect(screen.getByText("昨天")).toBeInTheDocument();
     expect(screen.getByText("更早")).toBeInTheDocument();
@@ -81,12 +83,19 @@ describe("HistoryPanel", () => {
     expect(screen.getByText("自定义标题")).toBeInTheDocument();
     expect(within(itemFor("today.csv")).getByText("运行中")).toBeInTheDocument();
     expect(within(itemFor("today.csv")).getByText("· 有报告")).toBeInTheDocument();
-    expect(within(itemFor("today.csv")).getByText("2")).toBeInTheDocument();
+    const countPill = within(itemFor("today.csv")).getByText("2");
+    expect(countPill).toBeInTheDocument();
+    expect(countPill).toHaveAttribute("title", "2 个产物");
+    expect(countPill).toHaveAttribute("aria-label", "2 个产物");
   });
 
-  it("搜索覆盖文件名 / 任务 / 报告正文，并给出无结果提示", () => {
+  it("搜索覆盖标题 / 文件名 / 任务 / 报告正文，并给出无结果提示", () => {
     renderPanel();
     const search = screen.getByLabelText("搜索历史会话");
+    fireEvent.change(search, { target: { value: "自定义标题" } });
+    expect(screen.getByText("自定义标题")).toBeInTheDocument();
+    expect(screen.queryByText("today.csv")).toBeNull();
+
     fireEvent.change(search, { target: { value: "检查销售" } });
     expect(screen.getByText("old.csv")).toBeInTheDocument();
     expect(screen.queryByText("today.csv")).toBeNull();
@@ -117,8 +126,10 @@ describe("HistoryPanel", () => {
     const today = within(container.querySelectorAll(".history-group")[0] as HTMLElement);
     expect(today.getAllByRole("button")[0]).toHaveTextContent("today.csv");
     fireEvent.click(screen.getByRole("button", { name: "最早" }));
-    const sorted = within(container.querySelectorAll(".history-group")[0] as HTMLElement);
-    expect(sorted.getAllByRole("button")[0]).toHaveTextContent("old.csv");
+    // 最早排序：最旧的「更早」分组置顶，其内按时间升序
+    const earliestGroup = within(container.querySelectorAll(".history-group")[0] as HTMLElement);
+    expect(earliestGroup.getByText("更早")).toBeInTheDocument();
+    expect(earliestGroup.getAllByRole("button")[0]).toHaveTextContent("自定义标题");
     fireEvent.click(screen.getByRole("button", { name: "最近" }));
     expect(
       within(container.querySelectorAll(".history-group")[0] as HTMLElement).getAllByRole("button")[0],
@@ -218,8 +229,34 @@ describe("HistoryPanel", () => {
     expect(onRenameSession).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "重命名会话 today.csv" }));
+    input = screen.getByDisplayValue("today.csv");
+    fireEvent.change(input, { target: { value: "输入法候选" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(onRenameSession).toHaveBeenCalledTimes(1);
+
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(screen.queryByDisplayValue("today.csv")).toBeNull();
+  });
+
+  it("清理空会话按钮在传入回调时展示并响应禁用态", () => {
+    const onCleanupEmpty = vi.fn();
+    const { rerender, props } = renderPanel({ onCleanupEmpty });
+    const btn = screen.getByRole("button", { name: "清理空会话" });
+    fireEvent.click(btn);
+    expect(onCleanupEmpty).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <HistoryPanel
+        sessions={SESSIONS}
+        onSelect={props.onSelect as never}
+        onRefresh={props.onRefresh as never}
+        onToggle={props.onToggle as never}
+        onCleanupEmpty={onCleanupEmpty}
+        cleaningEmpty
+        expanded
+      />,
+    );
+    expect(screen.getByRole("button", { name: "清理中…" })).toBeDisabled();
   });
 
   it("删除需要二次确认，确认后回调并可取消", () => {

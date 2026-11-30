@@ -149,6 +149,32 @@ describe("ArtifactCenter", () => {
     expect(items.map((i) => i.name)).toEqual(["柱状图_1.html", "散点图_1.html"]);
   });
 
+  it("resets batch selection when sessionId changes", () => {
+    const onBatchDownload = vi.fn();
+    const { rerender } = render(
+      <ArtifactCenter
+        sessionId="session-a"
+        artifacts={makeArtifacts()}
+        onDownload={vi.fn()}
+        onPreview={vi.fn()}
+        onBatchDownload={onBatchDownload}
+      />,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /选中 区域销售对比/ }));
+    expect(screen.getByRole("button", { name: /下载选中/ })).toBeInTheDocument();
+
+    rerender(
+      <ArtifactCenter
+        sessionId="session-b"
+        artifacts={makeArtifacts()}
+        onDownload={vi.fn()}
+        onPreview={vi.fn()}
+        onBatchDownload={onBatchDownload}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /下载选中/ })).toBeNull();
+  });
+
   it("shows candidate dataset banner and wires adopt/discard", () => {
     const onAdopt = vi.fn();
     const onDiscard = vi.fn();

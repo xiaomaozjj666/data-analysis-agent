@@ -53,7 +53,7 @@ describe("DataTable", () => {
     expect(container.querySelector(".data-table-arrow.is-active")!.textContent).toBe("▼");
   });
 
-  it("filters rows via the search box", () => {
+  it("filters rows via the search box and supports clearing search", () => {
     render(<DataTable rows={rows} />);
     expect(screen.getByText("共 3 行")).toBeTruthy();
     const search = screen.getByRole("textbox", { name: "过滤数据预览行" });
@@ -61,6 +61,23 @@ describe("DataTable", () => {
     expect(screen.getByText("共 1 行")).toBeTruthy();
     expect(screen.getByText("华南")).toBeTruthy();
     expect(screen.queryByText("华北")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(screen.getByText("共 3 行")).toBeTruthy();
+    expect(screen.getByText("华北")).toBeTruthy();
+  });
+
+  it("supports keyboard sorting via Enter/Space and updates aria-sort", () => {
+    render(<DataTable rows={rows} />);
+    const salesHeader = screen.getByText("sales").closest("th")!;
+    expect(salesHeader).toHaveAttribute("tabindex", "0");
+    expect(salesHeader).toHaveAttribute("aria-sort", "none");
+
+    fireEvent.keyDown(salesHeader, { key: "Enter" });
+    expect(salesHeader).toHaveAttribute("aria-sort", "ascending");
+
+    fireEvent.keyDown(salesHeader, { key: " " });
+    expect(salesHeader).toHaveAttribute("aria-sort", "descending");
   });
 
   it("renders nulls as an em dash placeholder", () => {

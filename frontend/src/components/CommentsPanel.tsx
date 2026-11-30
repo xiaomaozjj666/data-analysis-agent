@@ -136,13 +136,20 @@ export default function CommentsPanel({ sessionId }: CommentsPanelProps) {
             value={text}
             maxLength={2000}
             rows={3}
-            placeholder="例如：净销售额口径是否包含退货？"
+            placeholder="例如：净销售额口径是否包含退货？（⌘/Ctrl+Enter 发表）"
             onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                void submit();
+              }
+            }}
           />
         </label>
         <div className="comments-panel-actions">
           {error && <span role="alert" className="comments-panel-error">{error}</span>}
-          <span className="comments-panel-hint">{text.length}/2000</span>
+          <span className="comments-panel-hint">⌘/Ctrl+Enter 发表 · {text.length}/2000</span>
           <button type="button" disabled={busy || !text.trim()} onClick={() => void submit()}>
             {busy ? "处理中…" : "发表评论"}
           </button>

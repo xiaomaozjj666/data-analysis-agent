@@ -13,20 +13,44 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from langsmith import utils as langsmith_utils
 
 from data_agent._runtime_config import has_runtime_scope, update_runtime_settings
 from data_agent.config import DEEPSEEK_BASE_URL
 from data_agent.credentials import delete_saved_api_key
-from data_agent.middleware import _check_access, _is_loopback_host
+from data_agent.middleware import (
+    _AUTH_COOKIE,
+    _check_access,
+    _clear_auth_cookie,
+    _is_loopback_host,
+)
 from data_agent.observability import render_metrics
 from data_agent.registry import SettingsUpdate
 
 router = APIRouter()
+
+
+def _is_runs_dir_writable(runs_dir: Path) -> bool:
+    """探测 runs 目录是否可写（用于 /api/health 尽早暴露磁盘满或权限异常）。"""
+    probe = runs_dir / f".health_{uuid4().hex[:8]}.tmp"
+    try:
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        probe.write_text("ok", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            probe.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 @router.get("/metrics", include_in_schema=False)
@@ -49,15 +73,18 @@ def prometheus_metrics(request: Request) -> Response:
 
 
 @router.get("/api/health")
-def health() -> dict[str, str]:
+def health() -> Response:
     from data_agent import api
 
-    return {
-        "status": "ok",
+    writable = _is_runs_dir_writable(api.registry.runs_dir)
+    payload: dict[str, Any] = {
+        "status": "ok" if writable else "degraded",
         "architecture": "plan-and-execute-react",
         "storage_backend": api.session_storage.backend,
         "persistent_storage": str(api.session_storage.persistent).lower(),
+        "runs_dir_writable": writable,
     }
+    return JSONResponse(status_code=200 if writable else 503, content=payload)
 
 
 @router.get("/api/version")
@@ -68,16 +95,26 @@ def api_version() -> dict[str, str]:
 
 
 @router.get("/api/auth")
-def auth_status(request: Request) -> dict[str, bool]:
+def auth_status(request: Request, response: Response) -> dict[str, Any]:
     full = bool(os.getenv("APP_ACCESS_TOKEN", "").strip())
     viewer = bool(os.getenv("APP_VIEWER_TOKEN", "").strip())
     if not full and not viewer:
-        return {"required": False, "authenticated": True}
+        return {"required": False, "authenticated": True, "role": None}
     try:
         _check_access(request)
     except HTTPException:
-        return {"required": True, "authenticated": False}
-    return {"required": True, "authenticated": True}
+        if request.cookies.get(_AUTH_COOKIE):
+            _clear_auth_cookie(response, request)
+        return {"required": True, "authenticated": False, "role": None}
+    role = getattr(request.state, "actor", None)
+    return {"required": True, "authenticated": True, "role": role}
+
+
+@router.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response) -> dict[str, bool]:
+    """退出当前访问令牌会话并清除 HttpOnly 认证 Cookie，便于切换角色令牌。"""
+    _clear_auth_cookie(response, request)
+    return {"ok": True}
 
 
 @router.get("/api/storage/health")

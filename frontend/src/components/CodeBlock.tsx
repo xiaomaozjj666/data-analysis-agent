@@ -8,6 +8,7 @@ import javascript from "react-syntax-highlighter/dist/esm/languages/prism/javasc
 import bash from "react-syntax-highlighter/dist/esm/languages/prism/bash";
 import markdown from "react-syntax-highlighter/dist/esm/languages/prism/markdown";
 import { Check, FileSpreadsheet } from "lucide-react";
+import { copyText } from "./clipboard";
 
 // 按需注册 Prism 语言：数据分析场景仅涉及 SQL/Python/JSON/JS/Bash 等。
 // 全量导入 Prism 会注册 200+ 语言定义（gzip 后数百 KB），PrismLight 只注册
@@ -32,7 +33,7 @@ const CodeBlock = React.memo(function CodeBlock({ language, value, theme }: Code
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(value || "");
+      await copyText(value || "");
       setCopyState("copied");
       window.setTimeout(() => setCopyState("idle"), 1800);
     } catch {

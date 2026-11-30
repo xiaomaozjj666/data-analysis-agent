@@ -7,11 +7,16 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import AuthImage from "./AuthImage";
 import CodeBlock from "./CodeBlock";
-import { REMARK_PLUGINS, pickChartIcon } from "../constants";
+import { pickChartIcon } from "../constants";
 import { formatTokens } from "../utils/format";
 import type { Artifact, TokenUsage } from "../types";
+
+// 模块级常量：稳定引用避免 ReactMarkdown 每次重渲染重建 AST，且只随懒加载的
+// 报告 / 对话组件按需打入 chunk，不进入首屏 modulepreload。
+const REMARK_PLUGINS = [remarkGfm];
 
 interface ReasoningBlockProps {
   content?: string;
@@ -83,15 +88,48 @@ const UsageChip = React.memo(function UsageChip({ usage }: UsageChipProps) {
 
 type ArtifactPreviewHandler = (artifact: Artifact) => void;
 
+function extractCodeText(children: React.ReactNode): string {
+  if (typeof children === "string") return children;
+  if (typeof children === "number") return String(children);
+  if (Array.isArray(children)) return children.map(extractCodeText).join("");
+  if (React.isValidElement(children)) {
+    return extractCodeText((children.props as { children?: React.ReactNode }).children);
+  }
+  return "";
+}
+
 // ReactMarkdown 自定义 components：识别 ![描述](artifact:图表文件名) 语法，
 // 把图表占位符渲染为可点击的内嵌图表卡片，点击在模态框打开交互版。
-// 让图表直接嵌在报告正文中图文混排，而不是只能切到产物 tab 查看。
-// code 组件用 CodeBlock 渲染（语法高亮 + 复制按钮）。
+// react-markdown@10 已移除 code 的 inline prop：围栏/缩进代码块统一通过 pre 包装
+// code 元素进入，此处由 pre 识别并渲染 <CodeBlock>；其余独立 <code> 一律按行内代码渲染。
 function markdownComponents(
   artifacts: Artifact[] | null | undefined,
   onPreview: ArtifactPreviewHandler | undefined,
   theme: "light" | "dark" | undefined,
 ): Components {
+  const CodeComponent = (({
+    inline,
+    className,
+    children,
+    node: _node,
+    ...props
+  }: {
+    inline?: boolean;
+    className?: string;
+    children?: React.ReactNode;
+    node?: unknown;
+  } & Record<string, unknown>) => {
+    const match = /language-([\w-]+)/.exec(className || "");
+    const raw = extractCodeText(children);
+    const isBlock = inline === false || (!inline && (Boolean(match) || raw.includes("\n")));
+    if (!isBlock) {
+      return <code className="inline-code" {...props}>{children}</code>;
+    }
+    const language = match ? match[1] : "";
+    const value = raw.replace(/\n$/, "");
+    return <CodeBlock language={language} value={value} theme={theme} />;
+  }) as Components["code"];
+
   return {
     img: ({ src, alt }) => {
       if (typeof src === "string" && src.startsWith("artifact:")) {
@@ -122,18 +160,30 @@ function markdownComponents(
       }
       return <img src={src} alt={alt} />;
     },
-    code: (({ inline, className, children, ...props }: { inline?: boolean; className?: string; children?: React.ReactNode } & Record<string, unknown>) => {
-      if (inline) {
-        return <code className="inline-code" {...props}>{children}</code>;
+    code: CodeComponent,
+    pre: ({ children }) => {
+      const childList = React.Children.toArray(children);
+      const first = childList.length === 1 ? childList[0] : null;
+      if (React.isValidElement(first)) {
+        const childProps = first.props as {
+          className?: string;
+          children?: React.ReactNode;
+          node?: { tagName?: string };
+        };
+        const isCodeElement =
+          first.type === "code" ||
+          first.type === CodeComponent ||
+          childProps?.node?.tagName === "code";
+        if (isCodeElement) {
+          const match = /language-([\w-]+)/.exec(childProps.className || "");
+          const language = match ? match[1] : "";
+          const value = extractCodeText(childProps.children).replace(/\n$/, "");
+          return <CodeBlock language={language} value={value} theme={theme} />;
+        }
       }
-      // 从 className "language-xxx" 中提取语言
-      const match = /language-(\w+)/.exec(className || "");
-      const language = match ? match[1] : "";
-      const value = String(children || "").replace(/\n$/, "");
-      return <CodeBlock language={language} value={value} theme={theme} />;
-    }) as Components["code"],
-    pre: ({ children }) => <>{children}</>,
+      return <>{children}</>;
+    },
   };
 }
 
-export { markdownComponents, ReasoningBlock, UsageChip };
+export { REMARK_PLUGINS, markdownComponents, ReasoningBlock, UsageChip };

@@ -23,11 +23,12 @@ import asyncio  # noqa: F401 — 测试通过 data_agent.api.asyncio.wait_for �
 import logging
 import os
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
-from fastapi.staticfiles import StaticFiles
 
 # Agent 类需经 api.DataAnalysisAgent 访问，以便测试 monkeypatch 注入 FakeAgent。
 from data_agent.agent import DataAnalysisAgent  # noqa: F401
@@ -96,14 +97,6 @@ from data_agent.routers.artifacts import (
 logging.getLogger("langsmith").setLevel(logging.ERROR)
 logging.getLogger("langsmith.client").setLevel(logging.ERROR)
 
-app = FastAPI(
-    title="Data Analysis Agent API",
-    version="2.0.0",
-    description="Plan-and-Execute + ReAct data analysis service",
-)
-
-
-@app.on_event("startup")
 def _warm_chart_bundles() -> None:
     """后台预热 CDN 图表 bundle（echarts / echarts-gl）。
 
@@ -126,6 +119,20 @@ def _warm_chart_bundles() -> None:
             )
 
     threading.Thread(target=_warm, name="warm-chart-bundles", daemon=True).start()
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    _warm_chart_bundles()
+    yield
+
+
+app = FastAPI(
+    title="Data Analysis Agent API",
+    version="2.0.0",
+    description="Plan-and-Execute + ReAct data analysis service",
+    lifespan=_lifespan,
+)
 
 
 setup_middleware(app)
@@ -175,22 +182,12 @@ def _resolve_frontend_dist() -> Path:
 frontend_dist = _resolve_frontend_dist()
 
 
-def _mount_frontend_assets() -> None:
-    """挂载前端构建产物中的 /assets 静态目录（仅当真实 dist 存在时）。
-
-    与 catch-all 路由解耦：catch-all 在 import 时**无条件**注册（保证测试与
-    运行期行为一致），而 /assets 仅在磁盘上确有产物时才挂载，避免对不存在的
-    目录调用 StaticFiles（会抛异常）。
-    """
-    assets_dir = frontend_dist / "assets"
-    if assets_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
-
-
 # catch-all 路由在所有 /api/... 路由之后注册（模块加载时即完成），保证 API 端点优先匹配。
-# 注意：dist 是否存在**不**应影响路由注册——handler 在请求时读取模块级 ``frontend_dist``
-# 全局，因此测试可通过 ``monkeypatch.setattr(api, "frontend_dist", tmp)`` 注入临时 dist，
-# 运行期 dist 缺失时也只会导致 SPA 回退 404，而不会让整条路由消失（回归保护）。
+# 统一由本路由托管 /assets/* 与根静态文件，保证：
+# 1. Vite 产出的带内容哈希资源（/assets/*）返回 1 年 immutable 强缓存；
+# 2. 根目录未带哈希的文件（favicon.svg、robots.txt 等）仅返回短缓存（绝不 immutable）；
+# 3. index.html 与 SPA 回退返回 no-cache；缺失的 /assets/* 返回 404 而非回退 HTML；
+# 4. handler 运行时读取模块级 frontend_dist，测试 monkeypatch 替换 dist 立即生效。
 @app.get("/{full_path:path}", include_in_schema=False)
 def frontend_app(full_path: str) -> Response:
     if full_path.startswith(("api/", "docs", "redoc", "openapi.json")):
@@ -203,17 +200,23 @@ def frontend_app(full_path: str) -> Response:
     raw_path = dist / full_path
     if raw_path.is_symlink():
         raise HTTPException(status_code=404, detail="Not found")
+    dist_resolved = dist.resolve()
     requested = raw_path.resolve()
-    if dist.resolve() in requested.parents and requested.is_file():
-        # 带内容的静态资源（JS/CSS/图片）文件名含 hash，可长期缓存
-        return FileResponse(
-            requested, headers={"Cache-Control": "public, max-age=31536000, immutable"}
-        )
+    if dist_resolved in requested.parents and requested.is_file():
+        rel_posix = requested.relative_to(dist_resolved).as_posix()
+        if rel_posix == "index.html":
+            cache_control = "no-cache, no-store, must-revalidate"
+        elif rel_posix.startswith("assets/"):
+            # Vite /assets/* 文件名含内容哈希，可长期强缓存
+            cache_control = "public, max-age=31536000, immutable"
+        else:
+            # 根目录未带哈希的静态文件（favicon.svg / robots.txt 等）绝不设 immutable
+            cache_control = "public, max-age=3600"
+        return FileResponse(requested, headers={"Cache-Control": cache_control})
+    if full_path.startswith("assets/"):
+        raise HTTPException(status_code=404, detail="Not found")
     # index.html 必须禁止缓存，否则浏览器加载旧 HTML 引用的旧 JS 文件名
     return FileResponse(
         dist / "index.html",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
     )
-
-
-_mount_frontend_assets()

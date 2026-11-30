@@ -10,8 +10,8 @@ import {
   Square,
 } from "lucide-react";
 import { ChatToolChip } from "./ToolTraceItem";
-import { markdownComponents, ReasoningBlock, UsageChip } from "./ReportParts";
-import { REMARK_PLUGINS } from "../constants";
+import { copyText } from "./clipboard";
+import { markdownComponents, ReasoningBlock, REMARK_PLUGINS, UsageChip } from "./ReportParts";
 import type { Artifact, FollowUpMessage } from "../types";
 
 interface ConversationThreadProps {
@@ -65,6 +65,7 @@ const ConversationThread = React.memo(function ConversationThread({
   }, [deferredLastContent, messages.length, running]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     // Enter（含 ⌘/Ctrl+Enter）发送；Shift+Enter 走 textarea 默认换行，不阻止。
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -164,7 +165,7 @@ const ConversationBubble = React.memo(function ConversationBubble({
 
   // 复制消息内容到剪贴板：成功切 ✓ 图标 1.8s，失败切警告图标 3s 提示用户手动复制
   const copyMessage = (text: string) => {
-    navigator.clipboard.writeText(text).then(() => {
+    copyText(text).then(() => {
       setCopyState("copied");
       window.setTimeout(() => setCopyState("idle"), 1800);
     }).catch(() => {

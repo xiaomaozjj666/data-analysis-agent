@@ -266,20 +266,25 @@ describe("useChatRunner 追问流", () => {
     vi.unstubAllGlobals();
   });
 
-  it("stopFollowUp 中断进行中的请求（信号置为 aborted）", async () => {
+  it("stopFollowUp 中断进行中的请求并向后端发送 cancel 指令", async () => {
     useChatStore.setState({ followUpInput: "进行中的追问" });
     let release: (() => void) | null = null;
     const streamPending = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let capturedSignal: AbortSignal | undefined;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url: string, init?: RequestInit) => {
-        capturedSignal = init?.signal ?? undefined;
-        return { ok: true, status: 200 };
-      }),
-    );
+    let chatStreamSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/chat/stream")) {
+        chatStreamSignal = init?.signal ?? undefined;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        json: async () => ({ status: "cancelling" }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
     sseMock.consumeSSEStream.mockImplementation(async () => {
       await streamPending;
     });
@@ -293,18 +298,88 @@ describe("useChatRunner 追问流", () => {
       await Promise.resolve();
     });
     expect(useChatStore.getState().chatRunning).toBe(true);
-    expect(capturedSignal?.aborted).toBe(false);
+    expect(chatStreamSignal?.aborted).toBe(false);
 
     act(() => {
       result.current.stopFollowUp();
     });
-    expect(capturedSignal?.aborted).toBe(true);
+    expect(chatStreamSignal?.aborted).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(
+        (call) =>
+          String(call[0]).includes("/api/sessions/s-chat/cancel") &&
+          (call[1] as RequestInit | undefined)?.method === "POST",
+      ),
+    ).toBe(true);
 
     await act(async () => {
       release?.();
       await startPromise;
     });
     expect(useChatStore.getState().chatRunning).toBe(false);
+    expect(useChatStore.getState().followUps[1].streaming).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("静默断流（无 chat_done/cancelled/error）自动结束 streaming 并展示友好错误", async () => {
+    useChatStore.setState({ followUpInput: "测试静默断流" });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
+    sseMock.consumeSSEStream.mockImplementation(async (_response, handlers) => {
+      handlers.chat_chunk({ chunk: "只说了一半" });
+      // 流正常 EOF，未发出 chat_done
+    });
+
+    const { result } = renderHook(() => useChatRunner());
+    await act(async () => {
+      await result.current.startFollowUp();
+    });
+
+    const assistant = useChatStore.getState().followUps[1];
+    expect(assistant.content).toBe("只说了一半");
+    expect(assistant.streaming).toBe(false);
+    expect(assistant.error).toContain("连接已中断");
+    vi.unstubAllGlobals();
+  });
+
+  it("chat_done 合并产物时按 name 去重并更新同名条目", async () => {
+    const existing = chartArtifact("同名图.html");
+    useSessionStore.setState({ session: makeSession({ artifacts: [existing] }) });
+    useChatStore.setState({ followUpInput: "重绘同名图" });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
+    const updated = { ...existing, description: "新版描述" };
+    const brandNew = chartArtifact("新增图.html");
+    sseMock.consumeSSEStream.mockImplementation(async (_response, handlers) => {
+      handlers.chat_done({
+        response: "已重绘。",
+        artifacts: [updated, brandNew],
+      });
+    });
+
+    const { result } = renderHook(() => useChatRunner());
+    await act(async () => {
+      await result.current.startFollowUp();
+    });
+
+    expect(useSessionStore.getState().session?.artifacts).toEqual([updated, brandNew]);
+    vi.unstubAllGlobals();
+  });
+
+  it("startFollowUp 支持传入字符串覆盖输入框直接提交（用于编辑重发）", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    sseMock.consumeSSEStream.mockImplementation(async (_response, handlers) => {
+      handlers.chat_done({ response: "重发回答" });
+    });
+
+    const { result } = renderHook(() => useChatRunner());
+    await act(async () => {
+      await result.current.startFollowUp("  编辑后的追问  ");
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ task: "编辑后的追问" });
+    expect(useChatStore.getState().followUps[0]).toEqual({ role: "user", content: "编辑后的追问" });
+    expect(useChatStore.getState().followUps[1].content).toBe("重发回答");
     vi.unstubAllGlobals();
   });
 });

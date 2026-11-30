@@ -5,11 +5,13 @@
   top: 0;
   z-index: 10;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   padding: 16px 14px;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--border-default);
+  overflow-x: hidden;
   overflow-y: auto;
   transition: transform 0.28s var(--ease-spring), opacity 0.2s var(--ease-out);
 }
@@ -25,6 +27,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin: 0 -48px;
   padding: 0 48px;
   background: var(--topbar-bg);
@@ -62,12 +65,52 @@
 .api-status:hover { border-color: var(--border-strong); }
 
 /* ---------- 鉴权页 ---------- */
-.auth-gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--canvas-page); }
-.auth-card { width: min(100%, 380px); padding: 32px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--canvas-default); box-shadow: var(--shadow-md); }
+.auth-gate { position: relative; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--canvas-page); }
+.auth-theme-toggle { position: fixed; top: 18px; right: 18px; z-index: 10; }
+.auth-card { width: min(100%, 396px); padding: 32px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--canvas-default); box-shadow: var(--shadow-md); }
+.auth-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .auth-card h1 { margin: 10px 0 8px; color: var(--fg-default); font-size: var(--text-2xl); font-weight: 600; letter-spacing: -0.025em; }
 .auth-card p { margin: 0 0 20px; color: var(--fg-muted); font-size: var(--text-md); }
-.auth-card input { width: 100%; height: 40px; box-sizing: border-box; margin-bottom: 14px; padding: 0 12px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--canvas-default); color: var(--fg-default); transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
-.auth-card input:focus-visible { border-color: var(--accent-fg); box-shadow: 0 0 0 3px var(--accent-ring); }
+.auth-field-label { display: block; margin: 0 0 6px; color: var(--fg-muted); font-size: var(--text-xs); font-weight: 600; }
+.auth-password-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin-bottom: 14px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--canvas-default);
+  transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+.auth-password-wrap:focus-within { border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
+.auth-password-wrap input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-default);
+  box-shadow: none;
+  outline: none;
+}
+.auth-password-wrap input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
+.auth-eye-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+}
+.auth-eye-btn:hover { background: var(--control-hover); color: var(--fg-default); }
 .auth-card .primary { width: 100%; justify-content: center; }
 .auth-error { display: block; margin-top: 12px; color: var(--danger-fg); font-size: var(--text-sm); }
 .auth-loading { color: var(--fg-muted); font-size: var(--text-md); }
@@ -77,6 +120,24 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
+  flex-shrink: 0;
 }
 
-.sidebar-toggle { display: none; }
+.sidebar-toggle {
+  display: none;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--canvas-default);
+  color: var(--fg-muted);
+}
+.sidebar-toggle:hover {
+  color: var(--accent-fg);
+  border-color: var(--border-strong);
+  background: var(--control-hover);
+}

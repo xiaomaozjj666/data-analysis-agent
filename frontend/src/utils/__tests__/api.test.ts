@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   api,
+  cleanupEmptySessions,
   describeApiError,
   fetchJsonWithTimeout,
+  logout,
   requestHeaders,
   uploadWithProgress,
 } from "../api";
@@ -21,6 +23,8 @@ class FakeXHR {
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onabort: (() => void) | null = null;
+  ontimeout: (() => void) | null = null;
+  timeout = 0;
   aborted = false;
 
   constructor() {
@@ -49,6 +53,9 @@ class FakeXHR {
   }
   fail() {
     this.onerror?.();
+  }
+  triggerTimeout() {
+    this.ontimeout?.();
   }
 }
 
@@ -266,6 +273,61 @@ describe("uploadWithProgress", () => {
     controller.abort();
     expect(xhr.aborted).toBe(true);
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("设置 XHR timeout 并在超时时给出中文提示", async () => {
+    const pending = uploadWithProgress("/upload", form(), { timeoutMs: 15_000 });
+    const xhr = latestXhr();
+    expect(xhr.timeout).toBe(15_000);
+    xhr.triggerTimeout();
+    await expect(pending).rejects.toThrow("文件上传超时，请检查网络连接或拆分文件后重试。");
+  });
+});
+
+describe("logout / cleanupEmptySessions", () => {
+  it("logout 调用后端 /api/auth/logout 并清除本地访问令牌", async () => {
+    window.localStorage.setItem("data-desk-access-token", "secret-token");
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await logout();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain("/api/auth/logout");
+    expect(window.localStorage.getItem("data-desk-access-token")).toBeNull();
+  });
+
+  it("logout 在后端请求失败时仍清理本地访问令牌", async () => {
+    window.localStorage.setItem("data-desk-access-token", "secret-token");
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("offline"))));
+    await expect(logout()).resolves.toBeUndefined();
+    expect(window.localStorage.getItem("data-desk-access-token")).toBeNull();
+  });
+
+  it("cleanupEmptySessions 按约定向后端提交 keep_session_ids", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ moved: 2, trash_dir: "/tmp/trash", failed: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await cleanupEmptySessions({ keepSessionIds: ["s-current"] });
+    expect(res).toEqual({ moved: 2, trash_dir: "/tmp/trash", failed: [] });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/api/sessions/cleanup-empty");
+    expect(JSON.parse(String(init.body))).toEqual({
+      dry_run: false,
+      confirm: true,
+      keep_session_ids: ["s-current"],
+    });
   });
 });
 

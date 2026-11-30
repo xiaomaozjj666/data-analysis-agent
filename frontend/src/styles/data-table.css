@@ -14,15 +14,31 @@ tbody tr:hover td { background: var(--accent-subtle); }
 .row-number { width: 48px; color: var(--fg-subtle); font-family: var(--font-mono); font-size: var(--text-xs); text-align: right; }
 .empty-row { margin-top: 18px; padding: 56px 24px; border: 1px dashed var(--border-default); border-radius: var(--radius-lg); background: var(--canvas-default); color: var(--fg-muted); text-align: center; font-size: var(--text-sm); }
 
-/* 数据预览表工具栏：搜索框 + 行数统计 */
+/* 数据预览表工具栏：搜索框 + 清除按钮 + 行数统计 */
 .data-table-toolbar { display: flex; align-items: center; gap: 8px; margin-top: 18px; margin-bottom: 8px; }
-.data-table-search-icon { color: var(--fg-muted); flex-shrink: 0; }
-.data-table-search { height: 30px; padding: 0 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); font-size: var(--text-sm); background: var(--canvas-default); color: var(--fg-default); flex: 0 1 280px; }
-.data-table-search:focus { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 3px var(--accent-ring); }
+.data-table-search-wrap { position: relative; display: flex; align-items: center; flex: 0 1 280px; min-width: 0; }
+.data-table-search-icon { position: absolute; left: 9px; color: var(--fg-muted); flex-shrink: 0; pointer-events: none; }
+.data-table-search { width: 100%; height: 30px; padding: 0 26px 0 28px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); font-size: var(--text-sm); background: var(--canvas-default); color: var(--fg-default); }
+.data-table-search:focus-visible { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
+.data-table-search-clear {
+  position: absolute;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+}
+.data-table-search-clear:hover { background: var(--control-hover); color: var(--fg-default); }
 .data-table-count { margin-left: auto; color: var(--fg-muted); font-size: var(--text-xs); white-space: nowrap; }
-/* 可点击列头：排序交互 */
+/* 可点击列头：排序交互（支持鼠标与键盘焦点） */
 .data-table th { cursor: pointer; user-select: none; transition: background-color var(--duration-fast) var(--ease-out); }
 .data-table th:hover { background: var(--control-hover); }
+.data-table th:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: -2px; }
 .data-table th.is-sorted { color: var(--accent-fg); }
 /* 列类型小徽标：# 数值 / A 文本 / 📅 日期 */
 .data-table-type-badge { display: inline-block; margin-left: 4px; padding: 0 4px; border-radius: 3px; background: var(--canvas-inset); color: var(--fg-subtle); font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; }

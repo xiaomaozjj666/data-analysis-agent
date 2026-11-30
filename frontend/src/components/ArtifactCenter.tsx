@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Download, ExternalLink, FileSpreadsheet } from "lucide-react";
 import { pickChartIcon } from "../constants";
 import { formatBytes } from "../utils/format";
@@ -10,6 +10,7 @@ import PlotlyThumb from "./PlotlyThumb";
 import SpotlightCard from "./rb/SpotlightCard";
 
 interface ArtifactCenterProps {
+  sessionId?: string | null;
   artifacts?: Artifact[] | null;
   onDownload: (item: Artifact) => void;
   onPreview: (item: Artifact) => void;
@@ -26,6 +27,7 @@ interface ArtifactCenterProps {
 }
 
 const ArtifactCenter = React.memo(function ArtifactCenter({
+  sessionId,
   artifacts: artifactsProp,
   onDownload,
   onPreview,
@@ -59,6 +61,26 @@ const ArtifactCenter = React.memo(function ArtifactCenter({
   const [filter, setFilter] = useState<"all" | "plotly" | "echarts">("all");
   const [sortBy, setSortBy] = useState<"default" | "name" | "size">("default");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  // 切换会话时重置批量选择，防止上一会话的 "下载选中 (N)" 残留到新会话。
+  useEffect(() => {
+    setSelected(new Set());
+  }, [sessionId]);
+
+  // 产物集合变化时顺手剔除已不存在的勾选名（未传 sessionId 时也保持一致）。
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(charts.map((c) => c.name));
+      let changed = false;
+      const next = new Set<string>();
+      for (const name of prev) {
+        if (valid.has(name)) next.add(name);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [charts]);
 
   // 防御：若当前 filter 指向实际不存在的引擎（如历史选择了 Plotly 但本批无
   // Plotly 图），退化为 "all"，杜绝筛选后整块交互图表空白的情况。

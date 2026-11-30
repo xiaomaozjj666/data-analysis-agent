@@ -104,15 +104,19 @@ describe("EmptyWorkspace", () => {
     expect(events).toHaveLength(1);
     expect(events[0].detail.files).toHaveLength(1);
     expect(events[0].detail.files[0].name).toBe("b.csv");
+    expect(screen.getByRole("alert")).toHaveTextContent("readme.exe");
     window.removeEventListener("empty-workspace:extra-files", listener);
   });
 
-  it("拖入全是不支持的文件时忽略", () => {
+  it("拖入全是不支持的文件时不上传并展示可关闭的格式提示", () => {
     const { container, props } = renderWorkspace();
     fireEvent.drop(container.querySelector(".empty-workspace") as HTMLElement, {
       dataTransfer: { files: [new File(["x"], "a.exe")] },
     });
     expect(props.onFileDrop).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/不支持的文件格式.*a\.exe/);
+    fireEvent.click(screen.getByRole("button", { name: "关闭文件格式提示" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("示例入口与更多示例派发载入事件", () => {

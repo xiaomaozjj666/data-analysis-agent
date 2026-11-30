@@ -490,4 +490,46 @@ describe("EChartThumb component", () => {
     expect(rendered.legend).toBeUndefined();
     expect((rendered.visualMap as { show: boolean }).show).toBe(false);
   });
+
+  it("未进入视口（inView === false）时不加载也不初始化 echarts", async () => {
+    class HiddenObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", HiddenObserver);
+    const fetchMock = vi.fn(async () => Promise.resolve({ ok: true, json: async () => densityOption() }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<EChartThumb previewUrl="/api/sessions/x/artifacts/offscreen.html/preview" alt="离屏图表" />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(echartsMock.module.init).not.toHaveBeenCalled();
+  });
+
+  it("previewUrl 变化时失效旧缓存并重新拉取", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          series: [{ type: "bar", data: url.includes("second") ? [99] : [1] }],
+        }),
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(
+      <EChartThumb previewUrl="/api/sessions/x/artifacts/first.html/preview" alt="图一" />,
+    );
+    await waitFor(() => expect(echartsMock.options.length).toBeGreaterThan(0));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender(<EChartThumb previewUrl="/api/sessions/x/artifacts/second.html/preview" alt="图二" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      const last = echartsMock.options[echartsMock.options.length - 1] as {
+        series?: Array<{ data?: number[] }>;
+      };
+      expect(last.series?.[0]?.data).toEqual([99]);
+    });
+  });
 });

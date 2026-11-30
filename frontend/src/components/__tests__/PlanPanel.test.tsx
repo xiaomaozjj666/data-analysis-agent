@@ -106,12 +106,17 @@ describe("PlanPanel", () => {
     ]);
   });
 
-  it("审批模式支持上移 / 下移 / 删除 / 还原 / 取消", () => {
+  it("审批模式支持上移 / 下移 / 删除 / 还原 / 取消，图标按钮具备 aria-label", () => {
     const onApprovePlan = vi.fn();
     const onCancelApproval = vi.fn();
     const { container } = renderPanel({ awaitingApproval: true, onApprovePlan, onCancelApproval });
 
     const controls = () => Array.from(container.querySelectorAll(".step-edit-controls button"));
+    // 图标按钮应有可读的无障碍名称
+    expect(screen.getByRole("button", { name: "上移步骤 1" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "下移步骤 1" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "删除步骤 1" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "下移步骤 2" })).toBeDisabled();
     // 第一步不能上移，最后一步不能下移
     expect(controls()[0]).toBeDisabled();
     expect(controls().at(-2)).toBeDisabled();
@@ -136,9 +141,11 @@ describe("PlanPanel", () => {
     expect(onCancelApproval).toHaveBeenCalled();
   });
 
-  it("审批模式支持 Ctrl+Enter 快捷批准", () => {
+  it("审批模式支持 Ctrl+Enter 快捷批准，IME 合成中不触发", () => {
     const onApprovePlan = vi.fn();
     renderPanel({ awaitingApproval: true, onApprovePlan });
+    fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true, keyCode: 229 });
+    expect(onApprovePlan).not.toHaveBeenCalled();
     fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
     expect(onApprovePlan).toHaveBeenCalledTimes(1);
   });

@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import gzip
 import re
+import threading
 from collections import OrderedDict
 from pathlib import Path
 
@@ -48,9 +50,9 @@ def _harden_preview_document(html_text: str) -> str:
 
 
 def _preview_etag(path: Path) -> str:
-    """基于文件 mtime + size 生成 ETag，文件重写即失效。"""
+    """基于文件纳秒级 mtime + size 生成 ETag，1 秒内改写同样立即失效。"""
     st = path.stat()
-    return f'"{int(st.st_mtime)}:{st.st_size}"'
+    return f'"{st.st_mtime_ns}:{st.st_size}"'
 
 
 #: 预览文档准备结果缓存：preview 每次命中 200 都要重读产物文件、跑三段
@@ -60,25 +62,61 @@ def _preview_etag(path: Path) -> str:
 #: 防止内存膨胀；ETag 仍基于磁盘文件，缓存不影响新鲜度语义。
 _PREVIEW_PREPARED_CACHE_MAX = 4
 _PREVIEW_PREPARED_CACHE_SKIP_BYTES = 24 * 1024 * 1024
+_PREVIEW_GZIP_LEVEL = 5
 _prepared_previews: OrderedDict[tuple[str, int, int], str] = OrderedDict()
+_prepared_previews_gzip: OrderedDict[tuple[str, int, int], bytes] = OrderedDict()
+_prepared_previews_lock = threading.Lock()
 
 
 def _get_prepared_preview(path: Path) -> str | None:
     """命中返回准备好的文档文本，未命中返回 None。"""
     st = path.stat()
     key = (str(path), st.st_mtime_ns, st.st_size)
-    cached = _prepared_previews.get(key)
-    if cached is not None:
-        _prepared_previews.move_to_end(key)
-    return cached
+    with _prepared_previews_lock:
+        cached = _prepared_previews.get(key)
+        if cached is not None:
+            _prepared_previews.move_to_end(key)
+        return cached
 
 
-def _put_prepared_preview(path: Path, html_text: str) -> None:
+def _get_prepared_preview_gzip(path: Path) -> bytes | None:
+    """命中返回已预压缩的 gzip 字节，避免 GZipMiddleware 在热路径反复压缩 ~4.8MB 文档。"""
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _prepared_previews_lock:
+        gz = _prepared_previews_gzip.get(key)
+        if gz is not None:
+            _prepared_previews_gzip.move_to_end(key)
+            if key in _prepared_previews:
+                _prepared_previews.move_to_end(key)
+            return gz
+        html_text = _prepared_previews.get(key)
+    if html_text is None:
+        return None
+    gz_bytes = gzip.compress(html_text.encode("utf-8"), compresslevel=_PREVIEW_GZIP_LEVEL)
+    with _prepared_previews_lock:
+        _prepared_previews_gzip[key] = gz_bytes
+        _prepared_previews_gzip.move_to_end(key)
+        while len(_prepared_previews_gzip) > _PREVIEW_PREPARED_CACHE_MAX:
+            _prepared_previews_gzip.popitem(last=False)
+    return gz_bytes
+
+
+def _put_prepared_preview(
+    path: Path, html_text: str, *, gzipped: bytes | None = None
+) -> None:
     st = path.stat()
     if st.st_size > _PREVIEW_PREPARED_CACHE_SKIP_BYTES:
         return
     key = (str(path), st.st_mtime_ns, st.st_size)
-    _prepared_previews[key] = html_text
-    _prepared_previews.move_to_end(key)
-    while len(_prepared_previews) > _PREVIEW_PREPARED_CACHE_MAX:
-        _prepared_previews.popitem(last=False)
+    with _prepared_previews_lock:
+        _prepared_previews[key] = html_text
+        _prepared_previews.move_to_end(key)
+        while len(_prepared_previews) > _PREVIEW_PREPARED_CACHE_MAX:
+            evicted, _ = _prepared_previews.popitem(last=False)
+            _prepared_previews_gzip.pop(evicted, None)
+        if gzipped is not None:
+            _prepared_previews_gzip[key] = gzipped
+            _prepared_previews_gzip.move_to_end(key)
+            while len(_prepared_previews_gzip) > _PREVIEW_PREPARED_CACHE_MAX:
+                _prepared_previews_gzip.popitem(last=False)

@@ -147,13 +147,30 @@ while (queue.length > 0) {
   }
 }
 
-// 首屏 chunks 各自能触发的动态 import 目标（懒加载链路）。
+// 从首屏 chunks 出发，经由任意层级动态 import() 链可达的异步 chunk（支持多层懒加载，
+// 例如 index -> ArtifactCenter/ReportView -> echarts/plotly）。initialGraph 仍严格仅含
+// 静态依赖，保证图表库绝不混入首屏同步依赖图。
 const dynamicTargets = new Set();
+const asyncQueue = [];
 for (const file of initialGraph) {
   const mod = loadModule(file);
   for (const specifier of dynamicSpecifiers(mod.source.toString("utf8"))) {
     const dep = resolveAsset(specifier, file);
-    if (dep) dynamicTargets.add(dep);
+    if (dep && !dynamicTargets.has(dep)) {
+      dynamicTargets.add(dep);
+      asyncQueue.push(dep);
+    }
+  }
+}
+while (asyncQueue.length > 0) {
+  const file = asyncQueue.pop();
+  const code = loadModule(file).source.toString("utf8");
+  for (const specifier of [...staticSpecifiers(code), ...dynamicSpecifiers(code)]) {
+    const dep = resolveAsset(specifier, file);
+    if (dep && !initialGraph.has(dep) && !dynamicTargets.has(dep)) {
+      dynamicTargets.add(dep);
+      asyncQueue.push(dep);
+    }
   }
 }
 

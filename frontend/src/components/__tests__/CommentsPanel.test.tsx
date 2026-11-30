@@ -61,4 +61,24 @@ describe("CommentsPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("只读令牌");
     expect(screen.getByLabelText("评论")).toHaveValue("保留我");
   });
+
+  it("支持 Ctrl+Enter 快捷发表，IME 合成中忽略", async () => {
+    apiMock.mockResolvedValueOnce({ comments: [] });
+    render(<CommentsPanel sessionId="s1" />);
+    await screen.findByText(/还没有评论/);
+
+    const textarea = screen.getByLabelText("评论");
+    fireEvent.change(textarea, { target: { value: "快捷键发表" } });
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true, keyCode: 229 });
+    expect(apiMock).toHaveBeenCalledTimes(1);
+
+    apiMock.mockResolvedValueOnce({
+      id: "c2",
+      text: "快捷键发表",
+      author: "匿名",
+      created_at: "2026-11-18T08:05:00+00:00",
+    });
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(screen.getByText("快捷键发表")).toBeInTheDocument());
+  });
 });

@@ -521,10 +521,13 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
   // 主题随 data-theme 变化响应：迷你图颜色在渲染时按主题取色，
   // 切换主题后重渲染（容器 CSS 背景即时变化，画布文字需同步）。
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === "dark");
-  // 已拉取并清洗过的 option 缓存：主题切换/滚出视口后的重渲染不再发起
-  // 网络请求——产物网格几十张卡同时换肤时，避免几十个重复 echarts-json
-  // 请求（首卡之后的渲染全部走本地缓存）。
+  // 已拉取并清洗过的 option 缓存（按 previewUrl 绑定）：主题切换/滚出视口后的
+  // 重渲染不再发起网络请求；previewUrl 切换时自动失效并重新拉取。
   const optionRef = useRef<Record<string, unknown> | null>(null);
+  const cachedUrlRef = useRef<string | null>(null);
+  // 标记 DOM 上是否曾真正初始化过 echarts 实例：inView === false 初始挂载时
+  // 绝不提前触发 import("echarts")（避免首屏拉取 1.1 MB 图表库）。
+  const initializedRef = useRef(false);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -535,19 +538,26 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
   }, []);
 
   useEffect(() => {
+    if (cachedUrlRef.current !== previewUrl) {
+      optionRef.current = null;
+      cachedUrlRef.current = previewUrl;
+      setFailed(false);
+    }
     let disposed = false;
     let chart: { resize: () => void; dispose: () => void } | null = null;
     let observer: ResizeObserver | null = null;
 
     (async () => {
       try {
-        // 出视口：释放实例，把常驻图表数压到"可见数"。缓存的 option
-        // 保留，重新进入视口时本 effect 会重建。
+        // 出视口：仅在曾初始化过实例时释放，把常驻图表数压到"可见数"。
         if (!inView) {
-          void import("echarts").then((echarts) => {
-            const el = containerRef.current;
-            if (el) echarts.getInstanceByDom(el)?.dispose();
-          }).catch(() => {});
+          if (initializedRef.current) {
+            initializedRef.current = false;
+            void import("echarts").then((echarts) => {
+              const el = containerRef.current;
+              if (el) echarts.getInstanceByDom(el)?.dispose();
+            }).catch(() => {});
+          }
           return;
         }
         if (!optionRef.current) {
@@ -577,6 +587,7 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
         const instance = echarts.init(containerRef.current, undefined, {
           renderer: needsGl ? "canvas" : "svg",
         });
+        initializedRef.current = true;
         instance.setOption(simplify);
         // 布局稳定后再强重绘一次，修复 init 与最终 CSS 尺寸不一致
         // （rAF + 超时双保险：隐藏标签页里 rAF 冻结，超时保证执行）
@@ -593,7 +604,10 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
     return () => {
       disposed = true;
       observer?.disconnect();
-      chart?.dispose();
+      if (chart) {
+        chart.dispose();
+        initializedRef.current = false;
+      }
     };
   }, [previewUrl, theme, inView, containerRef]);
 

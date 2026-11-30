@@ -70,9 +70,17 @@ def finalize(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, Any]:
         reasoning_buffer: list[str] = []
         report_streamer = ReportStreamCallback(agent.event_callback)
         reasoning_streamer = ReasoningStreamCallback(agent.event_callback, buffer=reasoning_buffer)
+        invoke_kwargs: dict[str, Any] = {}
+        # 即使调用方外部注入了 streaming=False 的 ChatOpenAI/ChatDeepSeek 实例，
+        # finalize 节点仍显式传 stream=True，确保逐字流式回调生效。
+        if getattr(agent.model, "streaming", None) is False and hasattr(
+            agent.model, "_should_stream"
+        ):
+            invoke_kwargs["stream"] = True
         final_message = agent.model.invoke(
             prompt,
             config=agent._invoke_config(report_streamer, reasoning_streamer),
+            **invoke_kwargs,
         )
         response = _message_text(final_message)
     except Exception:

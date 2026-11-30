@@ -49,9 +49,11 @@ describe("ConversationThread", () => {
     expect(button).toBeDisabled();
   });
 
-  it("Enter 提交，running 时改为停止按钮且不提交", () => {
+  it("Enter 提交（IME 合成中不提交），running 时改为停止按钮且不提交", () => {
     const { props, rerender } = renderThread({ input: "继续分析" });
     const textarea = screen.getByPlaceholderText(/追问任何关于数据的问题/);
+    fireEvent.keyDown(textarea, { key: "Enter", keyCode: 229 });
+    expect(props.onSubmit).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: /发送追问/ }));

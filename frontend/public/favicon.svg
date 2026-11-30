@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <style>
+    .bg { fill: #111113; }
+    .bar { fill: #fafafa; }
+    .dot { fill: #34d399; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #fafafa; }
+      .bar { fill: #111113; }
+      .dot { fill: #15803d; }
+    }
+  </style>
+  <rect class="bg" x="2" y="2" width="28" height="28" rx="7" />
+  <rect class="bar" x="8" y="17" width="3.5" height="7" rx="1.2" />
+  <rect class="bar" x="14.25" y="12.5" width="3.5" height="11.5" rx="1.2" />
+  <rect class="bar" x="20.5" y="9" width="3.5" height="15" rx="1.2" />
+  <circle class="dot" cx="22.25" cy="7.5" r="2" />
+</svg>

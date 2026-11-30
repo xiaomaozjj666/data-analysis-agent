@@ -99,6 +99,77 @@ function densityAxis(axis: Record<string, unknown>, fontColor: string): Record<s
   return copy;
 }
 
+// 暗色画布对比度修复：预分析等单色图使用 #18181b（近黑）作为主折线/柱条色，
+// 落在暗色 #1c2433 画布上对比度仅 1.08:1（肉眼呈空白）。将极暗色提亮为柔和银白
+// #e4e4e7（与暗色设计令牌 --series-1 一致），保留其它彩色系列不动。
+function isUltraDarkHex(color: string): boolean {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (!m) return false;
+  const raw = m[1];
+  const hex = raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw;
+  const r = parseInt(hex.slice(0, 2), 16) / 255;
+  const g = parseInt(hex.slice(2, 4), 16) / 255;
+  const b = parseInt(hex.slice(4, 6), 16) / 255;
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return lum < 0.08;
+}
+
+function liftDarkColor(value: unknown): unknown {
+  if (typeof value === "string") return isUltraDarkHex(value) ? "#e4e4e7" : value;
+  if (Array.isArray(value)) return value.map((item) => (typeof item === "string" && isUltraDarkHex(item) ? "#e4e4e7" : item));
+  return value;
+}
+
+function adaptTracesForDark(data: unknown[]): unknown[] {
+  if (!Array.isArray(data)) return data;
+  return data.map((trace) => {
+    const record = asRecord(trace);
+    if (!record) return trace;
+    const copy: Record<string, unknown> = { ...record };
+    const line = asRecord(record.line);
+    if (line && "color" in line) {
+      copy.line = { ...line, color: liftDarkColor(line.color) };
+    }
+    const marker = asRecord(record.marker);
+    if (marker) {
+      const nextMarker: Record<string, unknown> = { ...marker };
+      if ("color" in marker) nextMarker.color = liftDarkColor(marker.color);
+      if ("colors" in marker) nextMarker.colors = liftDarkColor(marker.colors);
+      const markerLine = asRecord(marker.line);
+      if (markerLine && "color" in markerLine) {
+        nextMarker.line = { ...markerLine, color: liftDarkColor(markerLine.color) };
+      }
+      copy.marker = nextMarker;
+    }
+    const gauge = asRecord(record.gauge);
+    if (gauge) {
+      const bar = asRecord(gauge.bar);
+      if (bar && "color" in bar) {
+        copy.gauge = { ...gauge, bar: { ...bar, color: liftDarkColor(bar.color) } };
+      }
+    }
+    if (record.type === "heatmap" && Array.isArray(record.colorscale)) {
+      const stops = record.colorscale;
+      if (
+        stops.length === 2 &&
+        Array.isArray(stops[0]) &&
+        Array.isArray(stops[1]) &&
+        typeof stops[0][1] === "string" &&
+        typeof stops[1][1] === "string" &&
+        stops[0][1].toLowerCase() === "#ffffff" &&
+        isUltraDarkHex(stops[1][1])
+      ) {
+        copy.colorscale = [
+          [stops[0][0], "#1c2433"],
+          [stops[1][0], "#e4e4e7"],
+        ];
+      }
+    }
+    return copy;
+  });
+}
+
 // 全尺寸 figure 直接塞进 209×131 迷你卡：标题/图例/轴名挤占绘图区、
 // 文字与缩略图卡片尺寸不匹配。精简：去标题/图例/轴名，画布与文字
 // 随主题着色（深色主题下与 ECharts 迷你图保持一致），保留全部 trace
@@ -143,6 +214,9 @@ export function simplifyPlotlyForThumb(
   }
   layout.paper_bgcolor = theme.paper;
   layout.plot_bgcolor = theme.paper;
+  if (isDark && Array.isArray(layout.colorway)) {
+    layout.colorway = liftDarkColor(layout.colorway);
+  }
   layout.font = {
     ...(srcLayout.font && typeof srcLayout.font === "object" ? (srcLayout.font as Record<string, unknown>) : {}),
     color: theme.font,
@@ -163,6 +237,7 @@ export function simplifyPlotlyForThumb(
       delete copy.title;
       copy.gridcolor = theme.grid;
       copy.zerolinecolor = theme.zeroLine;
+      if (isDark && typeof copy.linecolor === "string") copy.linecolor = theme.grid;
       copy.tickfont = {
         ...(copy.tickfont && typeof copy.tickfont === "object" ? (copy.tickfont as Record<string, unknown>) : {}),
         size: 9,
@@ -190,9 +265,14 @@ export function simplifyPlotlyForThumb(
     }
     layout.scene = sceneCopy;
   }
-  // 密度图要重建 trace（去色标 + 换档位色标），普通图原样返回 trace 数组
-  const data = figure.data ?? [];
-  return { data: density ? densityTraces(data, densityColorscale) : data, layout };
+  // 密度图要重建 trace（去色标 + 换档位色标），普通图暗色下提亮近黑系列色
+  const rawData = figure.data ?? [];
+  const data = density
+    ? densityTraces(rawData, densityColorscale)
+    : isDark
+      ? adaptTracesForDark(rawData)
+      : rawData;
+  return { data, layout };
 }
 
 // Plotly 卡片的内联交互迷你图：卡片的静态 PNG 缩略图（kaleido 渲染）
@@ -207,18 +287,31 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
   const { ref: containerRef, inView } = useInView<HTMLDivElement>("240px");
   const [failed, setFailed] = useState(false);
   const [figure, setFigure] = useState<FigureShape | null>(null);
+  const loadedUrlRef = useRef<string | null>(null);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === "dark");
   // 已用 newPlot 初始化过；主题切换时改用 react 原地换肤，不重建 DOM
   const renderedRef = useRef<HTMLDivElement | null>(null);
 
+  // previewUrl 变更时清掉旧 figure 与失败状态，避免切换产物后继续渲染上一张图；
+  // 同一 previewUrl 进出视口时直接复用已缓存的 figure，不重复请求。
   useEffect(() => {
-    if (!inView || figure) return;
+    if (loadedUrlRef.current !== null && loadedUrlRef.current !== previewUrl) {
+      loadedUrlRef.current = null;
+      renderedRef.current = null;
+      setFigure(null);
+      setFailed(false);
+    }
+    if (!inView) return;
+    if (loadedUrlRef.current === previewUrl) return;
     let disposed = false;
     (async () => {
       try {
         const jsonUrl = previewUrl.replace(/\/preview$/, "/plotly-json");
         const fig = await fetchJsonWithTimeout<FigureShape>(jsonUrl);
-        if (!disposed) setFigure(fig);
+        if (!disposed) {
+          loadedUrlRef.current = previewUrl;
+          setFigure(fig);
+        }
       } catch {
         if (!disposed) setFailed(true);
       }
@@ -226,7 +319,7 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
     return () => {
       disposed = true;
     };
-  }, [previewUrl, inView, figure]);
+  }, [previewUrl, inView]);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -281,10 +374,10 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
     if (!el) return;
     let lastWidth = 0;
     const observer = new ResizeObserver(() => {
-      const width = el.clientWidth;
-      if (Math.abs(width - lastWidth) < 1) return;
-      lastWidth = width;
       if (!renderedRef.current) return;
+      const width = el.clientWidth;
+      if (width < 1 || Math.abs(width - lastWidth) < 1) return;
+      lastWidth = width;
       void import("plotly.js-dist-min")
         .then((m) => m.default.Plots.resize(renderedRef.current as HTMLElement))
         .catch(() => {});

@@ -11,7 +11,7 @@ services:
     buildCommand: |
       cd frontend && npm ci && npm run build && cd ..
       pip install . "reportlab>=5.1,<6"
-    startCommand: uvicorn data_agent.api:app --host 0.0.0.0 --port $PORT
+    startCommand: uvicorn data_agent.api:app --host 0.0.0.0 --port $PORT --proxy-headers
     # 冷启动期间实例尚未监听端口，健康检查可能超时/失败，这不等于服务崩溃；
     # 具体重试/重启行为以 Render 控制台为准。不要为此臆造 schema 字段。
     healthCheckPath: /api/health

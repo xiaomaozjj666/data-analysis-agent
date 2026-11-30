@@ -1,7 +1,7 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { RefObject } from "react";
 import { API_URL } from "../constants";
-import { api, describeApiError, requestHeaders } from "../utils/api";
+import { cleanupEmptySessions as cleanupEmptySessionsApi, describeApiError, requestHeaders } from "../utils/api";
 import { useAppStore } from "../store/useAppStore";
 import type { HistorySessionItem, Session } from "../types";
 
@@ -14,13 +14,14 @@ interface UseSessionMutationsOptions {
   retryController: RefObject<AbortController | null>;
   analysisController: RefObject<AbortController | null>;
   chatControllerRef: RefObject<AbortController | null>;
+  // 可选读屏/状态提示播报（如清理空会话结果）
+  onNotice?: (message: string) => void;
 }
 
-// 会话增删改 hook：导入 / 删除 / 重命名历史会话。提取自 App.tsx，
-// 行为与原实现完全一致；所有状态 setter 从 store 获取（与
-// useArtifactPreview 同模式），App 只保留 selectSession 本体。
+// 会话增删改 hook：导入 / 删除 / 重命名 / 清理空会话。提取自 App.tsx，
+// 所有状态 setter 从 store 获取（与 useArtifactPreview 同模式）。
 export function useSessionMutations({
-  selectSession, fetchHistory, retryController, analysisController, chatControllerRef,
+  selectSession, fetchHistory, retryController, analysisController, chatControllerRef, onNotice,
 }: UseSessionMutationsOptions) {
   const {
     session, history,
@@ -30,6 +31,7 @@ export function useSessionMutations({
     setUploading, setError,
     setHistory,
   } = useAppStore();
+  const [cleaningEmpty, setCleaningEmpty] = useState(false);
 
   // 导入会话：multipart 上传 ZIP，后端返回完整 session payload；
   // 成功后刷新历史并切到新会话。FormData 不能带 Content-Type，
@@ -125,7 +127,32 @@ export function useSessionMutations({
     }
   }, [session?.id, history, setHistory, setSession, setError]);
 
-  return { importSession, deleteSession, renameSession };
+  // 清理空会话：将无对话与无结论的空壳会话移入后端回收站（保护当前打开的会话），并刷新历史列表。
+  const cleanupEmptySessions = useCallback(async () => {
+    if (cleaningEmpty) return;
+    setCleaningEmpty(true);
+    try {
+      const keepSessionIds = session?.id ? [session.id] : [];
+      const res = await cleanupEmptySessionsApi({
+        dryRun: false,
+        confirm: true,
+        keepSessionIds,
+      });
+      await fetchHistory();
+      const moved = res.moved ?? 0;
+      if (res.failed && res.failed.length > 0) {
+        setError(`部分空会话清理失败（已移入回收站 ${moved} 个）：${res.failed[0]}`);
+      } else {
+        onNotice?.(moved > 0 ? `已清理 ${moved} 个空会话（已移入回收站）。` : "当前没有可清理的空会话。");
+      }
+    } catch (err) {
+      setError(`清理空会话失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally {
+      setCleaningEmpty(false);
+    }
+  }, [cleaningEmpty, session?.id, fetchHistory, setError, onNotice]);
+
+  return { importSession, deleteSession, renameSession, cleanupEmptySessions, cleaningEmpty };
 }
 
 export default useSessionMutations;

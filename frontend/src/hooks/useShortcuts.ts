@@ -12,7 +12,15 @@ interface UseShortcutsDeps {
   previewItem: Artifact | null;
   keyOpen: boolean;
   closeArtifactPreview: () => void;
-  // 全局快捷键：Cmd+K / Cmd+B / Cmd+. / ? / T / 1-4
+  // 弹层状态（用于抑制 1-5/T 单键快捷键，并在懒加载占位阶段也能响应 Esc 取消）
+  commandOpen?: boolean;
+  helpOpen?: boolean;
+  schedulesOpen?: boolean;
+  previewFullscreen?: boolean;
+  setPreviewFullscreen?: SetState<boolean>;
+  setSchedulesOpen?: SetState<boolean>;
+  setCommandQuery?: (v: string) => void;
+  // 全局快捷键：Cmd+K / Cmd+B / Cmd+. / ? / T / 1-5
   running: boolean;
   chatRunning: boolean;
   stopAnalysis: () => void;
@@ -25,32 +33,66 @@ interface UseShortcutsDeps {
 }
 
 // 键盘快捷键 hook：合并原 App.tsx 中两处 keydown useEffect——
-//   1. Esc 关闭预览模态框
-//   2. 全局快捷键 Cmd+K/Cmd+B/Cmd+./?/T/1-3（原 deps [running, chatRunning, toggleTheme]）
-// 行为与原实现完全一致。依赖数组刻意保持原样，不添加 stopAnalysis/stopFollowUp
-// 等每次渲染都重建的函数，避免 keydown 监听每帧重绑定（那会改变行为）。
+//   1. Esc 退出预览全屏或关闭预览/懒加载弹层
+//   2. 全局快捷键 Cmd+K/Cmd+B/Cmd+./?/T/1-5（任一弹层打开时抑制单字符 1-5/T）
 function useShortcuts(deps: UseShortcutsDeps): void {
   const {
     previewItem, keyOpen, closeArtifactPreview,
+    commandOpen = false, helpOpen = false, schedulesOpen = false,
+    previewFullscreen = false, setPreviewFullscreen, setSchedulesOpen, setCommandQuery,
     running, chatRunning, stopAnalysis, stopFollowUp, toggleTheme,
     setCommandOpen, setHistoryExpanded, setHelpOpen, setActiveTab,
   } = deps;
 
+  const hasDismissableOverlay = Boolean(previewItem || commandOpen || helpOpen || schedulesOpen);
+
   useEffect(() => {
-    if (!previewItem || keyOpen) return;
+    if (!hasDismissableOverlay || keyOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.fullscreenElement) closeArtifactPreview();
+      if (event.key !== "Escape" || document.fullscreenElement) return;
+      if (previewItem) {
+        if (previewFullscreen && setPreviewFullscreen) {
+          setPreviewFullscreen(false);
+        } else {
+          closeArtifactPreview();
+        }
+        return;
+      }
+      if (commandOpen) {
+        setCommandOpen(false);
+        setCommandQuery?.("");
+        return;
+      }
+      if (helpOpen) {
+        setHelpOpen(false);
+        return;
+      }
+      if (schedulesOpen) {
+        setSchedulesOpen?.(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [previewItem, keyOpen]);
+  }, [
+    hasDismissableOverlay,
+    previewItem,
+    previewFullscreen,
+    commandOpen,
+    helpOpen,
+    schedulesOpen,
+    keyOpen,
+    closeArtifactPreview,
+    setPreviewFullscreen,
+    setCommandOpen,
+    setCommandQuery,
+    setHelpOpen,
+    setSchedulesOpen,
+  ]);
 
   // 全局键盘快捷键：Cmd+K 命令面板、Cmd+B 折叠侧栏、Cmd+. 停止分析、
-  // ? 帮助、T 主题、1/2/3/4 切换 Tab。在 input/textarea/contenteditable 中
-  // 按键时跳过单字符快捷键（? T 1 2 3），避免误触发；Cmd 组合键不受此限制。
-  // 依赖数组保持原样 [running, chatRunning, toggleTheme]：stopAnalysis/stopFollowUp
-  // 每次渲染重建，加入依赖会让监听每帧重绑定并改变闭包刷新时机；它们内部已
-  // 读取最新 running/chatRunning，故受控的闭包刷新不会产生行为偏差。
+  // ? 帮助、T 主题、1/2/3/4/5 切换 Tab。在 input/textarea/contenteditable 或
+  // 任意弹层（帮助/定时任务/命令面板/设置/预览）打开时跳过单字符快捷键，避免误触发；
+  // Cmd 组合键不受输入态限制。
   useEffect(() => {
     if (keyOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -77,8 +119,8 @@ function useShortcuts(deps: UseShortcutsDeps): void {
         else if (chatRunning) { event.preventDefault(); stopFollowUp(); }
         return;
       }
-      // 单字符快捷键：只在非输入态下生效
-      if (isTyping) return;
+      // 单字符快捷键：只在非输入态且无弹层覆盖时生效
+      if (isTyping || hasDismissableOverlay) return;
       // ?：打开快捷键帮助面板（Shift+/）
       if (event.key === "?" && !meta) {
         event.preventDefault();
@@ -100,8 +142,8 @@ function useShortcuts(deps: UseShortcutsDeps): void {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // 依赖与原 App.tsx 保持一致；stopAnalysis/stopFollowUp 刻意省略。
-  }, [running, chatRunning, toggleTheme, keyOpen]);
+    // stopAnalysis/stopFollowUp 刻意省略，避免监听每帧重绑定。
+  }, [running, chatRunning, toggleTheme, keyOpen, hasDismissableOverlay]);
 }
 
 export default useShortcuts;

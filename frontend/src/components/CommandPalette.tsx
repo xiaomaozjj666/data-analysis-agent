@@ -78,10 +78,14 @@ function fuzzyIndices(query: string, target: string): number[] {
 // 按 action.id 映射到分类（无 category 字段，按 id 归类）
 const CATEGORY_BY_ID: Record<string, string> = {
   "new-analysis": "操作",
+  "open-schedules": "操作",
   "tab-analysis": "导航",
   "tab-data": "导航",
   "tab-artifacts": "导航",
+  "tab-audit": "导航",
+  "tab-comments": "导航",
   "toggle-theme": "设置",
+  "toggle-language": "设置",
   "open-settings": "设置",
   "show-help": "设置",
 };
@@ -209,14 +213,23 @@ const CommandPalette = React.memo(function CommandPalette({
     return scored;
   }, [actions, q]);
 
-  // 会话模糊匹配：仅在有 query 时执行，取前 5 条
+  // 会话模糊匹配：仅在有 query 时执行，同时检索自定义标题与原始文件名，取前 5 条
   const scoredSessions = useMemo(() => {
     if (!q) return [];
     const scored: { session: HistorySessionItem; score: number; indices: number[] }[] = [];
     for (const s of sessions || []) {
-      const score = fuzzyScore(q, s.filename || "");
+      const displayName = s.title || s.filename || "";
+      const titleScore = s.title ? fuzzyScore(q, s.title) : -Infinity;
+      const filenameScore = fuzzyScore(q, s.filename || "");
+      const score = Math.max(titleScore, filenameScore);
       if (score === -Infinity) continue;
-      scored.push({ session: s, score, indices: fuzzyIndices(q, s.filename || "") });
+      const indices =
+        titleScore >= filenameScore && s.title
+          ? fuzzyIndices(q, displayName)
+          : !s.title
+            ? fuzzyIndices(q, displayName)
+            : [];
+      scored.push({ session: s, score, indices });
     }
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, 5);
@@ -270,10 +283,11 @@ const CommandPalette = React.memo(function CommandPalette({
   const activeLabel = activeEntry
     ? activeEntry.type === "action"
       ? activeEntry.value.title
-      : activeEntry.value.filename
+      : activeEntry.value.title || activeEntry.value.filename
     : "";
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setActiveIndex((i) => (i + 1) % Math.max(total, 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActiveIndex((i) => (i - 1 + Math.max(total, 1)) % Math.max(total, 1)); }
     else if (e.key === "Enter") {
@@ -367,8 +381,18 @@ const CommandPalette = React.memo(function CommandPalette({
                     >
                       <FileSpreadsheet size={16} className="command-item-icon" aria-hidden="true" />
                       <span className="command-item-text">
-                        <strong><Highlight text={item.session.filename} indices={item.indices} /></strong>
-                        <small>{formatRelativeTime(item.session.created_at)} · {describeHistoryStatus(item.session.analysis_status).label}</small>
+                        <strong>
+                          <Highlight
+                            text={item.session.title || item.session.filename}
+                            indices={item.indices}
+                          />
+                        </strong>
+                        <small>
+                          {item.session.title && item.session.title !== item.session.filename
+                            ? `${item.session.filename} · `
+                            : ""}
+                          {formatRelativeTime(item.session.created_at)} · {describeHistoryStatus(item.session.analysis_status).label}
+                        </small>
                       </span>
                     </button>
                   );

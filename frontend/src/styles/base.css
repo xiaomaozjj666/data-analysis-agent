@@ -23,8 +23,24 @@ button {
     transform var(--duration-fast) var(--ease-out);
 }
 button:disabled { cursor: not-allowed; opacity: 0.48; }
-:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: 2px; }
-input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: 2px; }
+:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: var(--accent-fg);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible,
+input[type="color"]:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 2px;
+  box-shadow: none;
+}
 ::selection { background: var(--accent-ring); }
 .empty-workspace:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: -4px; border-radius: var(--radius-lg); }
 

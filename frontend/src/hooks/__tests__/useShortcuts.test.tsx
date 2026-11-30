@@ -86,6 +86,38 @@ describe("useShortcuts - Esc 关闭预览", () => {
     press("Escape");
     expect(deps.closeArtifactPreview).not.toHaveBeenCalled();
   });
+
+  it("预览处于 CSS 全屏时，Esc 优先退出全屏而不关闭预览弹窗", () => {
+    const setPreviewFullscreen = vi.fn();
+    const { deps } = setup({
+      previewItem: { name: "a.html" } as Artifact,
+      previewFullscreen: true,
+      setPreviewFullscreen,
+    });
+    press("Escape");
+    expect(setPreviewFullscreen).toHaveBeenCalledWith(false);
+    expect(deps.closeArtifactPreview).not.toHaveBeenCalled();
+  });
+
+  it("命令面板/帮助/定时任务弹层打开时 Esc 可直接关闭（含懒加载占位阶段）", () => {
+    const setCommandQuery = vi.fn();
+    const setSchedulesOpen = vi.fn();
+    const cmd = setup({ commandOpen: true, setCommandQuery });
+    press("Escape");
+    expect(cmd.deps.setCommandOpen).toHaveBeenCalledWith(false);
+    expect(setCommandQuery).toHaveBeenCalledWith("");
+    cmd.unmount();
+
+    const help = setup({ helpOpen: true });
+    press("Escape");
+    expect(help.deps.setHelpOpen).toHaveBeenCalledWith(false);
+    help.unmount();
+
+    const sched = setup({ schedulesOpen: true, setSchedulesOpen });
+    press("Escape");
+    expect(setSchedulesOpen).toHaveBeenCalledWith(false);
+    sched.unmount();
+  });
 });
 
 describe("useShortcuts - 全局快捷键", () => {
@@ -203,5 +235,25 @@ describe("useShortcuts - 全局快捷键", () => {
     unmount();
     press("k", { metaKey: true });
     expect(deps.setCommandOpen).not.toHaveBeenCalled();
+  });
+
+  it("任意弹层（帮助/定时任务/命令面板/预览）打开时抑制 1-5 与 T 快捷键", () => {
+    for (const overlay of [
+      { helpOpen: true },
+      { schedulesOpen: true },
+      { commandOpen: true },
+      { previewItem: { name: "chart.html" } as Artifact },
+    ]) {
+      const { deps, unmount } = setup(overlay);
+      press("t");
+      press("1");
+      press("2");
+      press("3");
+      press("4");
+      press("5");
+      expect(deps.toggleTheme).not.toHaveBeenCalled();
+      expect(deps.setActiveTab).not.toHaveBeenCalled();
+      unmount();
+    }
   });
 });

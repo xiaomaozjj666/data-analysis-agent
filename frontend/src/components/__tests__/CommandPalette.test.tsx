@@ -118,6 +118,37 @@ describe("CommandPalette 搜索与分组", () => {
     expect(onSelectSession).toHaveBeenCalledTimes(1);
     expect(onSelectSession.mock.calls[0][0]).toMatchObject({ id: expect.stringMatching(/^s-/) });
   });
+
+  it("支持按会话自定义标题搜索并优先展示 title，简报核验归入导航，IME 合成中忽略 Enter", () => {
+    const onAction = vi.fn();
+    const onSelectSession = vi.fn();
+    const sessions: HistorySessionItem[] = [
+      { id: "s-title", filename: "raw_01.csv", title: "华东经营简报", analysis_status: "completed" },
+    ];
+    const actions: CommandAction[] = [
+      ...ACTIONS,
+      { id: "tab-audit", icon: Search, title: "简报核验", subtitle: "核验经营简报", section: "导航" },
+    ];
+    render(
+      <Harness
+        actions={actions}
+        sessions={sessions}
+        onAction={onAction}
+        onSelectSession={onSelectSession}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /简报核验/ })).toBeInTheDocument();
+
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "华东经营" } });
+    expect(screen.getByRole("button", { name: /华东经营简报/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(onSelectSession).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ id: "s-title" }));
+  });
 });
 
 describe("CommandPalette 键盘与最近使用", () => {

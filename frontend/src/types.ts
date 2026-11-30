@@ -112,6 +112,7 @@ export interface DemoPayload {
 export interface Session {
   id: string;
   filename: string;
+  title?: string;
   preview: Record<string, unknown>[];
   profile: DatasetProfile;
   artifacts: Artifact[];

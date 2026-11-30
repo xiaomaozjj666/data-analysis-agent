@@ -1010,7 +1010,7 @@ class DataWorkspace:
         bundle = (self.artifacts_dir / name).resolve()
         if bundle.exists() and bundle.stat().st_size > MIN_BUNDLE_BYTES:
             return bundle
-        shared = shared_bundle_path(self.root, name)
+        shared = shared_bundle_path(self.root.parent, name)
         if not (shared.exists() and shared.stat().st_size > MIN_BUNDLE_BYTES):
             _download_bundle(url, shared)
         if shared.exists() and shared.stat().st_size > MIN_BUNDLE_BYTES:
@@ -1116,7 +1116,11 @@ class DataWorkspace:
             if isinstance(item, dict) and item.get("name")
         }
         for path in sorted(self.artifacts_dir.iterdir()):
-            if not path.is_file() or path.name in (PLOTLY_BUNDLE_NAME, ECHARTS_BUNDLE_NAME):
+            if not path.is_file() or path.name in (
+                PLOTLY_BUNDLE_NAME,
+                ECHARTS_BUNDLE_NAME,
+                ECHARTS_GL_BUNDLE_NAME,
+            ):
                 continue
             if path.name.endswith("_thumb.png"):
                 # 缩略图缓存是 thumbnail 端点的中间产物，不是用户产物，
@@ -1130,7 +1134,7 @@ class DataWorkspace:
                 else "image"
                 if suffix in {".png", ".jpg", ".jpeg"}
                 else "chart_data"
-                if path.name.endswith(".plotly.json")
+                if path.name.endswith((".plotly.json", ".echarts.json"))
                 else "dataset"
             )
             description = saved.get("description") or path.stem

@@ -98,11 +98,14 @@ class ChartEditRequest(BaseModel):
 def _save_runtime_api_key(value: str, persist_key: bool) -> bool:
     """Store the key in memory and try to persist it via the OS keyring.
 
-    Returns True when persistence succeeded (or was not requested), False when
-    the OS credential backend is unavailable so the key only lives in memory.
+    Returns True when persistence succeeded, was not requested, or was called
+    from an isolated Web client scope (matching ``delete_key``: Web visitors
+    must not write to the host OS keyring). Returns False only when a
+    non-scoped desktop/CLI caller requested persistence and the OS keyring
+    backend is unavailable.
     """
     update_runtime_settings(api_key=value)
-    if not persist_key:
+    if not persist_key or has_runtime_scope():
         return True
     return save_api_key(value)
 
@@ -117,8 +120,14 @@ class SessionRecord:
         self.cancel_event = threading.Event()
         self._status_lock = threading.Lock()
         self._analysis_status = "idle"
+        # 轻量追问（/chat/stream）运行标记：与 _analysis_status 解耦，使 /cancel
+        # 能取消进行中的追问，同时不把已完成的主分析状态覆盖为 cancelled。
+        self._chat_active = False
         self.current_task = ""
         self.created_at = time.time()
+        # 墙钟最后更新时间（Unix epoch），与磁盘 manifest 的 updated_at 同口径，
+        # 供 list_recent 统一返回；TTL 淘汰仍使用单调时钟 last_access。
+        self.updated_at = self.created_at
         # 分析开始/结束的墙钟时间，用于前端显示"已耗时 / 总耗时"。
         # 使用 _status_lock 与 status 一起更新，避免读到一个新 status
         # 但旧 started_at 的瞬间状态。
@@ -301,6 +310,8 @@ class SessionRegistry:
                     "completed_steps": record.last_result.completed_steps,
                 }
             )
+        now = time.time()
+        record.updated_at = now
         payload = {
             "id": session_id,
             "filename": record.workspace.source_path.name
@@ -322,7 +333,7 @@ class SessionRegistry:
             # 候选数据集登记：重启后"待采纳"横幅不丢，采纳状态跨进程一致。
             "candidates": record.workspace.candidate_datasets,
             "created_at": record.created_at,
-            "updated_at": time.time(),
+            "updated_at": now,
             # plan_only 模式产出的待审批计划，恢复时回填到 record.pending_plan，
             # 让前端在服务重启后仍能展示待审批计划供用户确认。
             "pending_plan": record.pending_plan,
@@ -417,6 +428,11 @@ class SessionRegistry:
         created_raw = payload.get("created_at")
         if isinstance(created_raw, (int, float)):
             record.created_at = float(created_raw)
+        updated_raw = payload.get("updated_at")
+        if isinstance(updated_raw, (int, float)):
+            record.updated_at = float(updated_raw)
+        else:
+            record.updated_at = record.created_at
         saved_status = str(payload.get("analysis_status", "idle"))
         # awaiting_approval 是 plan_only 模式产出的待审批态，恢复后仍需保持，
         # 让前端继续展示待审批计划供用户确认；其他非终态统一回退到 idle。
@@ -567,7 +583,7 @@ class SessionRegistry:
                     # 直接 len() 会把"11 个产物"显示成只有 5 张卡片（实测用户
                     # 会认为图表丢了）。统一走 _curate_artifacts 的口径。
                     "artifact_count": len(_curate_artifacts(record.workspace.artifacts)),
-                    "updated_at": record.last_access,
+                    "updated_at": record.updated_at,
                     "in_memory": True,
                 }
             # 锁内仅取目录名列表（iterdir 是 O(1) 系统调用），避免锁外
@@ -654,21 +670,24 @@ class SessionRegistry:
         # 接口返回 204 但目录还在，侧栏（扫描磁盘）继续显示，用户反复
         # 删都"删不掉"。现在 fail-loud：只读文件先 chmod 重试，仍删不掉
         # 的逐一回报给调用方（HTTP 500 带具体文件）。
-        failures = _robust_rmtree(root)
-        if failures:
-            logger.error("Failed to remove session files for %s: %s", session_id, failures[:5])
-            raise HTTPException(
-                status_code=500,
-                detail=(
-                    f"删除会话目录失败：{len(failures)} 个文件被占用。"
-                    f"例如 {failures[0]}。请停止占用该目录的程序后重试。"
-                ),
-            )
-        # 清理远端归档：与 _cleanup_remote 一致，失败仅记录不抛出
+        # 整个锁外阶段必须包在 try...finally 里，确保即使 rmtree 失败抛 500，
+        # _deleting 标记也会被清除，会话不会永久卡死在 404 状态。
         try:
-            self.storage.delete_session(session_id)
-        except Exception:
-            logger.exception("Session storage delete failed for %s", session_id)
+            failures = _robust_rmtree(root)
+            if failures:
+                logger.error("Failed to remove session files for %s: %s", session_id, failures[:5])
+                raise HTTPException(
+                    status_code=500,
+                    detail=(
+                        f"删除会话目录失败：{len(failures)} 个文件被占用。"
+                        f"例如 {failures[0]}。请停止占用该目录的程序后重试。"
+                    ),
+                )
+            # 清理远端归档：与 _cleanup_remote 一致，失败仅记录不抛出
+            try:
+                self.storage.delete_session(session_id)
+            except Exception:
+                logger.exception("Session storage delete failed for %s", session_id)
         finally:
             with self._lock:
                 self._deleting.discard(session_id)

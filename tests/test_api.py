@@ -229,7 +229,7 @@ def test_access_token_protects_api(monkeypatch):
     client = TestClient(api.app)
 
     status = client.get("/api/auth")
-    assert status.json() == {"required": True, "authenticated": False}
+    assert status.json() == {"required": True, "authenticated": False, "role": None}
     unauthorized = client.get("/api/settings")
     assert unauthorized.status_code == 401
     assert unauthorized.headers["x-content-type-options"] == "nosniff"
@@ -1330,7 +1330,7 @@ def test_auth_status_without_token(tmp_path, monkeypatch):
     client = TestClient(api.app)
     response = client.get("/api/auth")
     assert response.status_code == 200
-    assert response.json() == {"required": False, "authenticated": True}
+    assert response.json() == {"required": False, "authenticated": True, "role": None}
 
 
 def test_storage_health_endpoint(tmp_path, monkeypatch):
@@ -1733,7 +1733,7 @@ def test_auth_status_authenticated_with_token(monkeypatch):
     client = TestClient(api.app)
     response = client.get("/api/auth", headers={"X-App-Token": "test-access-token"})
     assert response.status_code == 200
-    assert response.json() == {"required": True, "authenticated": True}
+    assert response.json() == {"required": True, "authenticated": True, "role": "admin"}
 
 
 def test_preview_non_html_returns_415(tmp_path, monkeypatch):
@@ -2000,7 +2000,8 @@ def test_import_session_rejects_invalid_manifest(tmp_path, monkeypatch):
 
 
 def test_update_settings_persist_key_keyring_unavailable(tmp_path, monkeypatch):
-    """PUT /api/settings persist_key=True 但 keyring 不可用时应返回 warning。"""
+    """非 Web 作用域下 persist_key=True 但 keyring 不可用时应返回 warning；
+    Web 作用域不写宿主机 keyring，也不应弹出告警。"""
     _isolate_runtime(tmp_path, monkeypatch)
     monkeypatch.setattr("data_agent.config.load_dotenv", lambda *a, **k: False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
@@ -2009,6 +2010,18 @@ def test_update_settings_persist_key_keyring_unavailable(tmp_path, monkeypatch):
     monkeypatch.setitem(api.runtime_settings, "api_key", "")
     client = TestClient(api.app)
 
+    # Web 作用域（HTTP 请求默认绑定客户端作用域）：仅存隔离内存，不触碰宿主 keyring
+    web_resp = client.put(
+        "/api/settings",
+        json={"api_key": "sk-test-persist", "persist_key": True},
+    )
+    assert web_resp.status_code == 200
+    web_payload = web_resp.json()
+    assert web_payload["configured"] is True
+    assert "warning" not in web_payload
+
+    # 非作用域（桌面/单机模式）：尝试写 OS keyring，不可用时返回 warning
+    monkeypatch.setattr("data_agent.registry.has_runtime_scope", lambda: False)
     response = client.put(
         "/api/settings",
         json={"api_key": "sk-test-persist", "persist_key": True},
@@ -3687,7 +3700,7 @@ def test_viewer_token_is_read_only_and_audited(monkeypatch, caplog):
     client = TestClient(api.app)
 
     auth = client.get("/api/auth", headers={"X-App-Token": "viewer-token"})
-    assert auth.json() == {"required": True, "authenticated": True}
+    assert auth.json() == {"required": True, "authenticated": True, "role": "viewer"}
     assert client.get("/api/settings", headers={"X-App-Token": "viewer-token"}).status_code == 200
 
     caplog.set_level("WARNING", logger="data_agent.middleware")
@@ -3708,7 +3721,11 @@ def test_viewer_only_mode_blocks_writes(monkeypatch):
     monkeypatch.setenv("APP_VIEWER_TOKEN", "viewer-token")
     client = TestClient(api.app)
 
-    assert client.get("/api/auth").json() == {"required": True, "authenticated": False}
+    assert client.get("/api/auth").json() == {
+        "required": True,
+        "authenticated": False,
+        "role": None,
+    }
     assert client.get("/api/settings", headers={"X-App-Token": "viewer-token"}).status_code == 200
     denied = client.post(
         "/api/sessions/viewer/analyze/stream",

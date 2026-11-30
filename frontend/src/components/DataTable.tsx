@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search, Table2 } from "lucide-react";
+import { Search, Table2, X } from "lucide-react";
 import EmptyState from "./EmptyState";
 
 type Row = Record<string, unknown>;
@@ -14,10 +14,11 @@ interface DataTableProps {
 // 虚拟滚动参数：
 // - ROW_HEIGHT: 每行固定高度（px），用于计算可视区域可容纳的行数和撑起总高度
 // - OVERSCAN: 可视区域上下额外渲染的缓冲行数，避免快速滚动时出现白屏
-// - HEADER_HEIGHT: 表头高度，滚动容器顶部偏移基准
+// - HEADER_HEIGHT / FOOTER_HEIGHT: 表头与表尾高度，计入滚动总高防止末尾行被裁切
 const ROW_HEIGHT = 36;
 const OVERSCAN = 8;
 const HEADER_HEIGHT = 40;
+const FOOTER_HEIGHT = 36;
 
 // React.memo：rows 仅在 session 切换时变化，但 App 每次输入 task 或
 // 刷新历史都会重渲染。memo 让 DataTable 跳过这些场景，避免重新生成 DOM。
@@ -107,7 +108,7 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
     return {
       startIndex,
       endIndex,
-      totalHeight: total * ROW_HEIGHT,
+      totalHeight: Math.max(total, 1) * ROW_HEIGHT + HEADER_HEIGHT + FOOTER_HEIGHT,
       offsetY: startIndex * ROW_HEIGHT,
     };
   }, [scrollTop, viewportHeight, total]);
@@ -220,23 +221,35 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
   return (
     <div>
       <div className="data-table-toolbar">
-        <Search size={14} className="data-table-search-icon" />
-        <input
-          className="data-table-search"
-          type="text"
-          placeholder="搜索行内容…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label="过滤数据预览行"
-        />
+        <div className="data-table-search-wrap">
+          <Search size={14} className="data-table-search-icon" aria-hidden="true" />
+          <input
+            className="data-table-search"
+            type="text"
+            placeholder="搜索行内容…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="过滤数据预览行"
+          />
+          {search && (
+            <button
+              type="button"
+              className="data-table-search-clear"
+              onClick={() => setSearch("")}
+              title="清空搜索"
+              aria-label="清空搜索"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <span className="data-table-count">
           共 {total.toLocaleString()} 行
         </span>
       </div>
       <div className="table-wrap" ref={wrapRef} onScroll={onScroll}>
-        {/* 虚拟滚动布局：外层 div 撑起总高度（total * ROW_HEIGHT），
-            内层 tbody 用 translateY 偏移到当前渲染窗口的起始位置。
-            table 本身不滚动，只有外层 wrap 滚动，确保表头 sticky 正常工作。 */}
+        {/* 虚拟滚动布局：外层 div 撑起总高度（含表头、数据行与表尾），
+            内层 tbody 用顶部占位行偏移到当前渲染窗口的起始位置。 */}
         <div style={{ height: totalHeight, position: "relative" }}>
           <table
             className="data-table"
@@ -257,6 +270,8 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
                   return (
                     <th
                       key={column}
+                      tabIndex={0}
+                      aria-sort={sortKey ? (sortKey.dir === "asc" ? "ascending" : "descending") : "none"}
                       style={{
                         width: colWidths[column] || undefined,
                         position: "sticky",
@@ -267,7 +282,13 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
                         colTypes[column] === "number" ? "is-number" : ""
                       }`}
                       onClick={(e) => handleHeaderClick(column, e.shiftKey)}
-                      title="点击切换升序 / 降序 · Shift+点击追加排序键"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleHeaderClick(column, e.shiftKey);
+                        }
+                      }}
+                      title="点击或按 Enter/Space 切换升序 / 降序 · Shift+操作追加排序键"
                     >
                       {column}
                       <span className="data-table-type-badge">{typeLabel(colTypes[column])}</span>

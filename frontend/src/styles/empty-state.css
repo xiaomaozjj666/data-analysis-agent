@@ -35,7 +35,8 @@
   margin: 0 -48px;
   padding: 48px 48px;
   cursor: pointer;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   transition: background var(--duration) var(--ease-out);
   --empty-glow: rgba(9, 9, 11, 0.045);
   background: radial-gradient(
@@ -114,8 +115,51 @@
   font-weight: 500;
   letter-spacing: 0.01em;
   line-height: 1.4;
+  animation: format-badge-in 0.32s var(--ease-out) both;
+}
+.format-badge:nth-child(1) { animation-delay: 120ms; }
+.format-badge:nth-child(2) { animation-delay: 180ms; }
+.format-badge:nth-child(3) { animation-delay: 240ms; }
+.format-badge:nth-child(4) { animation-delay: 300ms; }
+@keyframes format-badge-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .format-badge { animation: none; }
 }
 .format-badge svg { flex-shrink: 0; opacity: 0.72; }
+
+.empty-drop-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(460px, 90vw);
+  margin: -12px auto 18px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  background: var(--danger-subtle);
+  color: var(--danger-fg);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  text-align: left;
+}
+.empty-drop-error > svg { flex: 0 0 auto; }
+.empty-drop-error > span { flex: 1 1 auto; min-width: 0; }
+.empty-drop-error-close {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+}
+.empty-drop-error-close:hover { background: rgba(220, 38, 38, 0.12); }
 
 .empty-actions {
   display: flex;
@@ -244,24 +288,28 @@
   color: var(--danger-fg);
 }
 
-/* 演示数据目录：一个入口，四份可讲故事的样例。 */
-.empty-demo-menu { position: relative; display: inline-block; }
+/* 演示数据目录：一个入口，向下展开避免遮挡欢迎标题，高对比描边与投影。 */
+.empty-demo-menu { position: relative; display: inline-block; z-index: 30; }
 .empty-demo-menu > summary { list-style: none; cursor: pointer; }
 .empty-demo-menu > summary::-webkit-details-marker { display: none; }
 .empty-demo-list {
   position: absolute;
-  bottom: calc(100% + 8px);
+  top: calc(100% + 10px);
+  bottom: auto;
   left: 50%;
   transform: translateX(-50%);
-  width: min(340px, calc(100vw - 32px));
-  padding: 6px;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(360px, 52vh);
+  overflow-y: auto;
+  padding: 8px;
   display: grid;
-  gap: 2px;
+  gap: 3px;
   background: var(--canvas-default);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  z-index: 40;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl);
+  z-index: 60;
+  animation: rise var(--duration-fast) var(--ease-out);
 }
 .empty-demo-item {
   display: grid;

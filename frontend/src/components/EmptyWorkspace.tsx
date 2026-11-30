@@ -1,6 +1,5 @@
-import React, { useCallback, useRef, useState } from "react";
-import { Braces, FileSpreadsheet, LoaderCircle, ShieldCheck, Sparkles, Table2, Upload } from "lucide-react";
-import { motion } from "motion/react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, Braces, FileSpreadsheet, LoaderCircle, ShieldCheck, Sparkles, Table2, Upload, X } from "lucide-react";
 
 interface EmptyWorkspaceProps {
   uploading: boolean;
@@ -39,8 +38,31 @@ function EmptyWorkspace({ uploading, uploadProgress, onUpload, onFileDrop, onCan
   // 鼠标跟随光斑：跟踪鼠标在整个工作区的相对位置，更新 CSS 变量，
   // 由 empty-state.css 的 radial-gradient 渲染全屏柔和光晕。
   const sectionRef = useRef<HTMLElement>(null);
+  const demoMenuRef = useRef<HTMLDetailsElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [dropError, setDropError] = useState("");
   const dragCounter = useRef(0);
+
+  // 示例弹层：点击外部或按 Esc 自动收起，避免悬浮菜单一直遮挡下方区域
+  useEffect(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      const menu = demoMenuRef.current;
+      if (menu?.open && !menu.contains(event.target as Node)) {
+        menu.open = false;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && demoMenuRef.current?.open) {
+        demoMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
   // Magnetic button: track mouse offset for subtle pull effect
   const btnRef = useRef<HTMLButtonElement>(null);
   const handleBtnMouseMove = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
@@ -86,8 +108,22 @@ function EmptyWorkspace({ uploading, uploadProgress, onUpload, onFileDrop, onCan
     dragCounter.current = 0;
     setDragOver(false);
     const dropped = Array.from(e.dataTransfer?.files ?? []);
+    if (dropped.length === 0) return;
     const supported = dropped.filter(isSupportedFile);
-    if (supported.length === 0) return;
+    const unsupported = dropped.filter((file) => !isSupportedFile(file));
+    if (supported.length === 0) {
+      const names = unsupported.map((file) => file.name).join("、");
+      setDropError(
+        `不支持的文件格式：${names}。请上传 CSV、Excel、JSON、Parquet、SQLite、PDF、TXT 或 DOCX 文件。`,
+      );
+      return;
+    }
+    if (unsupported.length > 0) {
+      const names = unsupported.map((file) => file.name).join("、");
+      setDropError(`已忽略不支持的文件：${names}。`);
+    } else {
+      setDropError("");
+    }
     const [first, ...rest] = supported;
     onFileDrop(first);
     if (rest.length > 0) {
@@ -102,9 +138,10 @@ function EmptyWorkspace({ uploading, uploadProgress, onUpload, onFileDrop, onCan
   // 松开鼠标就弹系统文件框（而且系统框会打断选择）非常恼人。
   const handleSectionClick = useCallback((e: React.MouseEvent<HTMLElement>) => {
     if (uploading) return;
-    if ((e.target as HTMLElement).closest("button")) return;
+    if ((e.target as HTMLElement).closest("button, summary, details, .empty-drop-error")) return;
     const selection = window.getSelection?.();
     if (selection && selection.toString().trim().length > 0) return;
+    setDropError("");
     onUpload();
   }, [onUpload, uploading]);
 
@@ -115,6 +152,8 @@ function EmptyWorkspace({ uploading, uploadProgress, onUpload, onFileDrop, onCan
 
   // 演示数据快速开始：通知 App.tsx 调用 /api/sessions/sample?kind=...
   const handleLoadSample = useCallback((kind: string, auditDemo: boolean) => {
+    if (demoMenuRef.current) demoMenuRef.current.open = false;
+    setDropError("");
     window.dispatchEvent(
       new CustomEvent("empty-workspace:load-sample", { detail: { kind, auditDemo } }),
     );
@@ -159,36 +198,40 @@ function EmptyWorkspace({ uploading, uploadProgress, onUpload, onFileDrop, onCan
         <p className="empty-scene">
           分析销售趋势、用户增长与成本结构，或直接核验一份经营简报。
         </p>
-        {/* 支持格式徽章：带 stagger 入场动画 */}
-        <motion.div
-          className="empty-formats"
-          aria-hidden="true"
-          initial="hidden"
-          animate="visible"
-          variants={{ hidden: {}, visible: { transition: { staggerChildren: 0.08, delayChildren: 0.6 } } }}
-        >
+        {/* 支持格式徽章：纯 CSS stagger 入场动画，零 JS 动画库开销 */}
+        <div className="empty-formats" aria-hidden="true">
           {[
             { icon: <FileSpreadsheet size={12} />, label: "CSV" },
             { icon: <FileSpreadsheet size={12} />, label: "Excel" },
             { icon: <Braces size={12} />, label: "JSON" },
             { icon: <Table2 size={12} />, label: "Parquet" },
           ].map((item) => (
-            <motion.span
-              key={item.label}
-              className="format-badge"
-              variants={{ hidden: { opacity: 0, y: 8, scale: 0.9 }, visible: { opacity: 1, y: 0, scale: 1 } }}
-            >
+            <span key={item.label} className="format-badge">
               {item.icon}{item.label}
-            </motion.span>
+            </span>
           ))}
-        </motion.div>
+        </div>
         <p>CSV、Excel、JSON 或 Parquet{dragOver ? " · 松开以上传" : " · 或拖拽文件到此"}</p>
+        {dropError && (
+          <div className="empty-drop-error" role="alert" onClick={(event) => event.stopPropagation()}>
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>{dropError}</span>
+            <button
+              type="button"
+              className="empty-drop-error-close"
+              aria-label="关闭文件格式提示"
+              onClick={() => setDropError("")}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
         <div className="empty-actions">
           <div className="empty-primary-row">
             <button type="button"
                 ref={btnRef}
                 className="primary empty-upload-button"
-                onClick={onUpload}
+                onClick={() => { setDropError(""); onUpload(); }}
                 disabled={uploading}
                 onMouseMove={handleBtnMouseMove}
                 onMouseLeave={handleBtnMouseLeave}
@@ -213,6 +256,7 @@ function EmptyWorkspace({ uploading, uploadProgress, onUpload, onFileDrop, onCan
             </span>
           </div>
           <details
+            ref={demoMenuRef}
             className="empty-demo-menu"
             onClick={(event) => event.stopPropagation()}
           >

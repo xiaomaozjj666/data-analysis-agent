@@ -262,15 +262,20 @@ describe("useAnalysisRunner 完整流", () => {
     vi.unstubAllGlobals();
   });
 
-  it("用户已切到历史会话时，complete/finalize 不把结果写进历史视图", async () => {
+  it("用户已切到历史会话时，后台 SSE 事件均不覆盖当前查看的历史视图", async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const other = makeSession({ id: "history", filename: "old.csv" });
     mocks.consumeSSEStream.mockImplementation(async (_response, handlers) => {
       // 用户切走：后台流继续到达
       useSessionStore.setState({ session: other });
+      handlers.started?.({});
       handlers.progress?.({ title: "后台仍在跑" });
       handlers.plan_analysis?.({ plan: [planStep()] });
+      handlers.step_progress?.({ progress: 50, tool_calls: 1, message: "后台进度" });
+      handlers.replan?.({ completed_steps: [completedStep("bg")], replan_reason: "不应泄露" });
+      handlers.thinking_chunk?.({ chunk: "后台思考" });
+      handlers.tool_call?.({ call_id: "bg1", name: "inspect_data" });
       handlers.finalize?.({});
       handlers.report_chunk?.({ chunk: "不应出现在历史视图" });
       handlers.complete?.(makeResult());
@@ -282,12 +287,71 @@ describe("useAnalysisRunner 完整流", () => {
       await result.current.startAnalysis("跑一个分析");
     });
 
-    // finalize/report_chunk/complete 都以"当前查看的会话"为界：历史视图不被覆盖
+    // 所有 UI 状态均以当前查看会话为界：历史视图不被任何后台事件覆盖
     expect(useAnalysisStore.getState().result).toBeNull();
+    expect(useAnalysisStore.getState().plan).toEqual([]);
+    expect(useAnalysisStore.getState().completed).toEqual([]);
+    expect(useAnalysisStore.getState().stepProgress).toBeNull();
+    expect(useAnalysisStore.getState().replanReason).toBe("");
+    expect(useReasoningStore.getState().reasoning).toBe("");
+    expect(useToolTraceStore.getState().toolTrace).toEqual([]);
     // 会话对象也不能被运行中会话的刷新结果替换
     expect(useSessionStore.getState().session).toEqual(other);
     // complete 仍会通知用户任务已完成（切到别的 Tab 也能收到）
     expect(mocks.notify).toHaveBeenCalledWith("分析已完成", "跑一个分析");
+    vi.unstubAllGlobals();
+  });
+
+  it("流式 report_chunk 多次 80ms 节流刷新时逐段追加，绝不覆盖已输出正文", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
+    mocks.consumeSSEStream.mockImplementation(async (_response, handlers) => {
+      handlers.finalize?.({});
+      handlers.report_chunk?.({ chunk: "第一段，" });
+      vi.advanceTimersByTime(80);
+      expect(useAnalysisStore.getState().result?.response).toBe("第一段，");
+
+      handlers.report_chunk?.({ chunk: "第二段，" });
+      vi.advanceTimersByTime(80);
+      expect(useAnalysisStore.getState().result?.response).toBe("第一段，第二段，");
+
+      // 未到 80ms 时流取消，flushReportBuffer 也应追加而非覆盖
+      handlers.report_chunk?.({ chunk: "第三段。" });
+      handlers.cancelled?.({ message: "已取消" });
+    });
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.startAnalysis("流式追加验证");
+    });
+
+    expect(useAnalysisStore.getState().result?.response).toBe("第一段，第二段，第三段。");
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("全新运行中途取消：从 store 读取最新已完成步骤，提供断点续跑入口", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
+    const p1 = planStep("p1");
+    const c1 = completedStep("p1");
+    mocks.consumeSSEStream.mockImplementation(async (_response, handlers) => {
+      handlers.plan_analysis?.({ plan: [p1, planStep("p2")] });
+      handlers.replan?.({ completed_steps: [c1] });
+      handlers.cancelled?.({ message: "后端已取消" });
+    });
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.startAnalysis("新分析任务");
+    });
+
+    expect(useRetryStore.getState().retryOffer).toEqual({
+      task: "新分析任务",
+      reason: "cancelled",
+      canResume: true,
+      plan: [p1, planStep("p2")],
+      completed: [c1],
+    });
     vi.unstubAllGlobals();
   });
 
@@ -423,13 +487,11 @@ describe("useAnalysisRunner 失败与恢复", () => {
     vi.unstubAllGlobals();
   });
 
-  it("idle 超时（AbortError）：带已完成步骤时提供可续跑的断点入口", async () => {
-    useAnalysisStore.setState({
-      plan: [planStep("p")],
-      completed: [completedStep("c")],
-    });
+  it("idle 超时（AbortError）：全新运行中途已有完成步骤时提供可续跑的断点入口", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
-    mocks.consumeSSEStream.mockImplementation(async () => {
+    mocks.consumeSSEStream.mockImplementation(async (_response, handlers) => {
+      handlers.plan_analysis?.({ plan: [planStep("p")] });
+      handlers.replan?.({ completed_steps: [completedStep("c")] });
       const err = new Error("idle");
       err.name = "AbortError";
       throw err;
@@ -447,6 +509,8 @@ describe("useAnalysisRunner 失败与恢复", () => {
       task: "分析",
       reason: "idle",
       canResume: true,
+      plan: [planStep("p")],
+      completed: [completedStep("c")],
     });
     await waitFor(() => expect(autoRecover).toHaveBeenCalledTimes(1));
     vi.unstubAllGlobals();

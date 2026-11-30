@@ -78,14 +78,19 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
-def create_chat_model(settings: AgentSettings) -> BaseChatModel:
+def create_chat_model(settings: AgentSettings, *, streaming: bool = True) -> BaseChatModel:
     """根据配置创建提供商原生的 Chat Model 实例。
 
     使用提供商原生 SDK（ChatDeepSeek / ChatOpenAI）而非通用 ChatLiteLLM，
     以确保 tool calling 的可靠性和 streaming 兼容性。
 
+    默认开启 ``streaming=True`` 与 ``stream_usage=True``，确保 ``finalize`` 与
+    ``chat/stream`` 挂接的 ``ReportStreamCallback`` / ``ReasoningStreamCallback``
+    能实时收到逐 token 回调，同时保留完整的 token 用量统计。
+
     Args:
         settings: 已验证的运行时配置。
+        streaming: 是否启用底层流式输出（默认 True）。
 
     Returns:
         绑定了 API Key、超时和重试策略的 BaseChatModel 实例。
@@ -101,6 +106,8 @@ def create_chat_model(settings: AgentSettings) -> BaseChatModel:
             "api_base": settings.base_url,
             "timeout": settings.timeout_seconds,
             "max_retries": 2,
+            "streaming": streaming,
+            "stream_usage": True,
             "extra_body": {
                 "thinking": {"type": "enabled" if settings.thinking_enabled else "disabled"}
             },
@@ -117,6 +124,8 @@ def create_chat_model(settings: AgentSettings) -> BaseChatModel:
         temperature=settings.temperature,
         timeout=settings.timeout_seconds,
         max_retries=2,
+        streaming=streaming,
+        stream_usage=True,
     )
 
 

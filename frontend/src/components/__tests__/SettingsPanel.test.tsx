@@ -155,4 +155,52 @@ describe("SettingsPanel", () => {
     fireEvent.click(dialog);
     expect(store.state.setKeyOpen).toHaveBeenCalledWith(false);
   });
+
+  it("未下发模型名时默认回退到 deepseek-flash", () => {
+    const prev = store.state.settings;
+    store.state.settings = { model: "", configured: false };
+    try {
+      render(<SettingsPanel />);
+      expect(screen.getByRole("button", { name: /deepseek-flash/ })).toBeInTheDocument();
+    } finally {
+      store.state.settings = prev;
+    }
+  });
+
+  it("已配置密钥时支持清除密钥（DELETE /api/settings/key）", async () => {
+    const prev = store.state.settings;
+    store.state.settings = { model: "deepseek-flash", configured: true };
+    apiMock.mockResolvedValue({ model: "deepseek-flash", configured: false });
+    try {
+      render(<SettingsPanel />);
+      fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
+      await waitFor(() =>
+        expect(apiMock).toHaveBeenCalledWith("/api/settings/key", { method: "DELETE" }),
+      );
+      expect(store.state.setSettings).toHaveBeenCalledWith({
+        model: "deepseek-flash",
+        configured: false,
+      });
+      expect(store.state.setApiKey).toHaveBeenCalledWith("");
+    } finally {
+      store.state.settings = prev;
+    }
+  });
+
+  it("en-US 语言下表单与操作按钮完整切换为英文", () => {
+    useUIStore.setState({ locale: "en-US" });
+    render(<SettingsPanel />);
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Save settings/ })).toBeInTheDocument();
+    expect(screen.getByText("Thinking mode")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deep" })).toBeInTheDocument();
+  });
+
+  it("启用鉴权时渲染角色徽章与退出登录按钮", () => {
+    const onLogout = vi.fn();
+    render(<SettingsPanel authEnabled authRole="admin" onLogout={onLogout} />);
+    expect(screen.getByText("管理员")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /退出登录 \/ 切换令牌/ }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
 });

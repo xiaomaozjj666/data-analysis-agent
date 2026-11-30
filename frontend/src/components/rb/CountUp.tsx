@@ -1,10 +1,8 @@
-// React Bits — CountUp
+// React Bits — CountUp (zero-dependency IntersectionObserver + rAF)
 // Inspired by: https://www.reactbits.dev/text-animations/count-up
 // License: MIT
-// Animated number counter using requestAnimationFrame + easing
 
 import { useEffect, useRef, useState, memo } from "react";
-import { useInView } from "motion/react";
 
 interface CountUpProps {
   /** Target number to count to */
@@ -46,12 +44,34 @@ const CountUp = memo(({
   className = "",
 }: CountUpProps) => {
   const ref = useRef<HTMLSpanElement>(null);
-  const isInView = useInView(ref, { once: true, amount: 0.3 });
+  const [isInView, setIsInView] = useState(
+    () => !triggerOnView || typeof IntersectionObserver === "undefined",
+  );
   const [displayValue, setDisplayValue] = useState(start);
   // 记录已动画到的目标值：end 变化时（如产物数运行中增长）从当前
   // 显示值继续滚到新目标，而非停在首次动画的旧值。
   const animatedEndRef = useRef<number | null>(null);
   const displayRef = useRef(start);
+
+  useEffect(() => {
+    if (!triggerOnView || isInView) return;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setIsInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsInView(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.3 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [triggerOnView, isInView]);
 
   useEffect(() => {
     const shouldStart = triggerOnView ? isInView : true;

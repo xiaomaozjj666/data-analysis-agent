@@ -100,25 +100,52 @@ def cleanup_empty_sessions(payload: CleanupEmptyRequest) -> dict[str, Any]:
             "hint": "确认执行请携带 confirm=true（dry_run=false）；会话将移入 runs/_trash 可恢复。",
         }
     if not candidates:
-        return {"moved": 0, "trash_dir": None, "failed": []}
+        return {
+            "moved": 0,
+            "trash_dir": None,
+            "failed": [],
+            "kept_protected": len(payload.keep_session_ids),
+        }
 
     batch = _new_trash_batch(runs_dir, time.time(), TRASH_DIRNAME)
     entries = []
     moved = 0
+    moved_ids: list[str] = []
     failed: list[str] = []
     for item in candidates:
+        session_id = item["id"]
         source = Path(item["path"])
+        # 持锁二次校验：防止扫描到移动之间有新分析启动或写入 chat/last_result（TOCTOU）。
+        # 确认空闲后先标入 _deleting 并暂时移出 _items；移动失败时把原记录放回并清标记。
+        with registry._lock:  # noqa: SLF001 - 与 delete() 同口径的原子状态切换
+            record = registry._items.get(session_id)  # noqa: SLF001
+            if record is not None and (
+                record.run_lock.locked()
+                or record.is_running()
+                or record.analysis_status == "awaiting_approval"
+                or bool(record.chat)
+                or record.last_result is not None
+            ):
+                continue
+            removed_record = registry._items.pop(session_id, None)  # noqa: SLF001
+            registry._deleting.add(session_id)  # noqa: SLF001
+        moved_ok = False
         try:
             shutil.move(str(source), str(batch / source.name))
-            entries.append({"original": item["path"], "id": item["id"]})
+            entries.append({"original": item["path"], "id": session_id})
             moved += 1
+            moved_ids.append(session_id)
+            moved_ok = True
         except (OSError, shutil.Error) as exc:
-            failed.append(f"{item['id']}：{exc}")
+            failed.append(f"{session_id}：{exc}")
+        finally:
+            with registry._lock:  # noqa: SLF001
+                if not moved_ok and removed_record is not None:
+                    registry._items.setdefault(session_id, removed_record)  # noqa: SLF001
+                registry._deleting.discard(session_id)  # noqa: SLF001
     _write_manifest(batch, runs_dir, entries, DEFAULT_TRASH_DAYS)
-    # 清理内存中的注册记录（若该会话已 restore 过）。
-    for item in candidates:
-        if item["id"] in registry._items:  # noqa: SLF001 - 同进程内存清理
-            registry._items.pop(item["id"], None)  # noqa: SLF001
+    if moved_ids:
+        registry._cleanup_remote(moved_ids)  # noqa: SLF001 - 锁外清理远端 S3/R2 归档
     return {
         "moved": moved,
         "trash_dir": str(batch) if moved else None,

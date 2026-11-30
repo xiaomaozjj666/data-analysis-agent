@@ -106,9 +106,9 @@ class S3SessionStorage:
             aws_secret_access_key=secret_access_key,
             config=Config(s3={"addressing_style": "path"}),
         )
-        # Track per-file mtime per session so sync_session only uploads
-        # changed files instead of re-zipping the entire directory.
-        self._mtimes: dict[str, dict[str, float]] = {}
+        # Track per-file (mtime_ns, size) per session so sync_session skips
+        # no-op uploads while always uploading a COMPLETE archive when anything changes.
+        self._mtimes: dict[str, dict[str, tuple[int, int]]] = {}
 
     def _key(self, session_id: str) -> str:
         return f"{self.prefix}/{session_id}.zip"
@@ -116,25 +116,32 @@ class S3SessionStorage:
     def sync_session(self, session_id: str, source: Path) -> None:
         source = source.resolve()
         archive = source.parent / f".{session_id}.upload.zip"
-        prev_mtimes: dict[str, float] = getattr(self, "_mtimes", {}).get(session_id, {})
-        new_mtimes: dict[str, float] = {}
+        mtimes_store: dict[str, dict[str, tuple[int, int]]] | None = getattr(
+            self, "_mtimes", None
+        )
+        prev_fingerprints = mtimes_store.get(session_id) if mtimes_store is not None else None
+        files: list[tuple[Path, str]] = []
+        new_fingerprints: dict[str, tuple[int, int]] = {}
         try:
+            for path in sorted(source.rglob("*")):
+                if not path.is_file():
+                    continue
+                rel = path.relative_to(source).as_posix()
+                st = path.stat()
+                new_fingerprints[rel] = (st.st_mtime_ns, st.st_size)
+                files.append((path, rel))
+            # 没有任何文件增删改时直接跳过上传；一旦有变更，必须打包全部现存文件，
+            # 绝不能用只含变更文件的增量包覆盖远端单对象 {session_id}.zip（否则丢失 input/*.csv）。
+            if prev_fingerprints is not None and new_fingerprints == prev_fingerprints:
+                return
             with zipfile.ZipFile(
                 archive, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
             ) as bundle:
-                for path in sorted(source.rglob("*")):
-                    if not path.is_file():
-                        continue
-                    rel = path.relative_to(source).as_posix()
-                    mtime = path.stat().st_mtime
-                    new_mtimes[rel] = mtime
-                    # Skip unchanged files on non-initial syncs.
-                    if prev_mtimes and rel in prev_mtimes and abs(prev_mtimes[rel] - mtime) < 0.01:
-                        continue
+                for path, rel in files:
                     bundle.write(path, rel)
             self.client.upload_file(str(archive), self.bucket, self._key(session_id))
-            if hasattr(self, "_mtimes"):
-                self._mtimes[session_id] = new_mtimes
+            if mtimes_store is not None:
+                mtimes_store[session_id] = new_fingerprints
         except Exception as exc:
             raise RuntimeError(f"R2/S3 会话持久化失败：{exc}") from exc
         finally:

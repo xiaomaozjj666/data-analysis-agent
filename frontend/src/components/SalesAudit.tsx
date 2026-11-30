@@ -17,6 +17,7 @@ import ReactMarkdown from "react-markdown";
 import { api, ApiError, describeApiError, requestHeaders } from "../utils/api";
 import { API_URL } from "../constants";
 import { splitReportAppendix } from "../utils/reportAppendix";
+import { copyText } from "./clipboard";
 import SalesAuditDemo from "./SalesAuditDemo";
 import "./SalesAudit.css";
 
@@ -1056,7 +1057,7 @@ export default function SalesAudit({
   async function copyHash(hash: string) {
     setCopyHint("");
     try {
-      await navigator.clipboard.writeText(hash);
+      await copyText(hash);
       setCopiedHash(hash);
     } catch {
       setCopiedHash(null);
@@ -1250,7 +1251,13 @@ export default function SalesAudit({
       ) : (
         <>
           <div className="sales-audit-existing-bar">
-            <button type="button" onClick={() => void loadExistingLedger()} disabled={ledgerLoading}>
+            <button
+              type="button"
+              className="sales-audit-existing-btn"
+              onClick={() => void loadExistingLedger()}
+              disabled={ledgerLoading}
+            >
+              {ledgerLoading ? <LoaderCircle size={14} className="spin" /> : <Link2 size={14} />}
               {ledgerLoading ? "正在读取账本…" : "查看已有核验记录（账本/签名）"}
             </button>
             {existingLedger && (
@@ -1431,7 +1438,16 @@ export default function SalesAudit({
                 {(filename === "sample_sales.csv" || filename === "sample_sales_audit.csv") && (
                   <button type="button" disabled={busy || quickBusy || confirming} onClick={() => updateDraft(DEMO_DRAFT, true)}>填入示例草稿</button>
                 )}
-                {onPrepareDraft && <button type="button" disabled={busy || quickBusy || confirming} onClick={onPrepareDraft}>准备起草任务</button>}
+                {onPrepareDraft && (
+                  <button
+                    type="button"
+                    disabled={busy || quickBusy || confirming}
+                    onClick={onPrepareDraft}
+                    title="切换到分析工作区，由 Agent 通过工具完整计算并生成简报草稿"
+                  >
+                    用分析 Agent 起草（调用工具）
+                  </button>
+                )}
                 {report && (
                   <button type="button" disabled={busy || quickBusy || confirming} onClick={() => updateDraft(extractDraft(report))}>
                     使用分析报告草稿
@@ -1441,9 +1457,10 @@ export default function SalesAudit({
                   type="button"
                   disabled={busy || quickBusy || confirming || tooLong}
                   onClick={() => void runQuickDraft()}
+                  title="仅让大模型直读样本快速生成待核验草稿（不调用计算工具，用于对照演示核验能力）"
                 >
                   {quickBusy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
-                  {quickBusy ? "模型正在起草…" : "用模型直接起草"}
+                  {quickBusy ? "模型正在起草…" : "用模型直接起草（不调用工具）"}
                 </button>
                 {quickFailed && (
                   <button type="button" disabled={busy || quickBusy || confirming} onClick={applyRecordedDraft}>

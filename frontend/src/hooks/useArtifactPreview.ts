@@ -353,16 +353,20 @@ function useArtifactPreview(): UseArtifactPreviewResult {
   // 通过 postMessage 通道让 iframe 内图表导出 PNG（#23）。
   // iframe sandbox 只保留 allow-scripts（不含 allow-same-origin），
   // 因此不能用 contentDocument 直接读取，改由图表脚本回传 dataURL。
-  // 5 秒超时兜底，避免图表脚本未注册监听时按钮永远 disabled。
+  // 5 秒超时兜底，避免图表脚本未注册监听时按钮永远 disabled，并给出明确错误反馈。
   const downloadPng = useCallback(() => {
     const iframe = document.querySelector<HTMLIFrameElement>(".preview-frame iframe");
     if (!iframe?.contentWindow) return;
     setPngDownloading(true);
+    let settled = false;
+    let timerId: number | null = null;
     const handler = (e: MessageEvent) => {
       // 校验消息来源：必须来自预览 iframe，且 data 必须是 PNG base64
       if (e.source !== iframe.contentWindow) return;
       if (e.data?.type === "png-data" && typeof e.data.data === "string"
           && e.data.data.startsWith("data:image/png;base64,")) {
+        settled = true;
+        if (timerId !== null) window.clearTimeout(timerId);
         const a = document.createElement("a");
         a.href = e.data.data;
         a.download = `${previewItem?.name?.replace(/\.html$/, "") || "chart"}.png`;
@@ -373,12 +377,15 @@ function useArtifactPreview(): UseArtifactPreviewResult {
     };
     window.addEventListener("message", handler);
     iframe.contentWindow.postMessage({ type: "download-png" }, "*");
-    // 超时兜底：5 秒未收到回传则解绑监听并恢复按钮状态
-    window.setTimeout(() => {
+    // 超时兜底：5 秒未收到回传则解绑监听、恢复按钮并提示用户
+    timerId = window.setTimeout(() => {
       window.removeEventListener("message", handler);
       setPngDownloading(false);
+      if (!settled) {
+        setError("PNG 导出超时，请稍后重试或直接下载 HTML 图表。");
+      }
     }, 5000);
-  }, [previewItem]);
+  }, [previewItem, setError]);
 
   // === Batch 4：图表内联编辑 ===
   // 修改图表标题或主色，后端更新 HTML 和 JSON 产物；前端清除预览缓存后重新加载。
@@ -386,12 +393,24 @@ function useArtifactPreview(): UseArtifactPreviewResult {
     if (!session || !previewItem) return;
     setChartEditSaving(true);
     try {
-      const response = await fetch(`${API_URL}/api/sessions/${session.id}/artifacts/${previewItem.name}/edit`, {
-        method: "PUT",
-        headers: requestHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(buildChartEditPayload(chartEditTitle || undefined, chartEditColor, chartEditColorTouched)),
-      });
-      if (!response.ok) throw new Error("图表编辑失败");
+      const response = await fetch(
+        `${API_URL}/api/sessions/${session.id}/artifacts/${encodeURIComponent(previewItem.name)}/edit`,
+        {
+          method: "PUT",
+          headers: requestHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(buildChartEditPayload(chartEditTitle || undefined, chartEditColor, chartEditColorTouched)),
+        },
+      );
+      if (!response.ok) {
+        const raw = await response.text().catch(() => "");
+        let payload: unknown = raw;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          // 非 JSON 错误正文交给 describeApiError 处理
+        }
+        throw new Error(describeApiError(payload, response.status));
+      }
       // 仅清除被编辑图表的缓存条目，保留其他图表的缓存（LRU 设计）。
       // 之前用 clear() 会清空全部缓存，导致其他已缓存图表需重新 fetch ~3.5MB。
       if (previewItem.preview_url) {
@@ -414,7 +433,7 @@ function useArtifactPreview(): UseArtifactPreviewResult {
     } finally {
       setChartEditSaving(false);
     }
-  }, [session, previewItem, chartEditTitle, chartEditColor, openArtifactPreview]);
+  }, [session, previewItem, chartEditTitle, chartEditColor, chartEditColorTouched, openArtifactPreview]);
 
   // 打开预览时初始化编辑表单（标题取自产物描述，颜色用默认品牌色）
   useEffect(() => {

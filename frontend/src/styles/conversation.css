@@ -77,7 +77,7 @@
   max-height: 200px;
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
-.follow-up-composer textarea:focus { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 3px var(--accent-ring); }
+.follow-up-composer textarea:focus-visible { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
 /* 暗色模式：毛玻璃用深底半透明，避免亮色 rgba 在深底上形成白雾 */
 [data-theme="dark"] .follow-up-composer { background: rgba(26, 27, 30, 0.72); }
 .follow-up-composer textarea:disabled { background: var(--canvas-subtle); color: var(--fg-subtle); cursor: not-allowed; }

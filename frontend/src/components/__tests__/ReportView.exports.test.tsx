@@ -488,5 +488,41 @@ describe("ReportView 导出菜单", () => {
     expect(screen.getByRole("menuitem", { name: /Markdown/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /HTML/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /打印/ })).toBeInTheDocument();
+
+    // 按 Escape 关闭导出菜单
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("Office 导出进行中展示「导出中…」并禁用按钮，避免重复触发", async () => {
+    stubObjectUrl();
+    let release!: () => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({
+                ok: true,
+                status: 200,
+                blob: async () => new Blob(["docx"]),
+              });
+          }),
+      ),
+    );
+    render(<ReportView result={makeResult()} sessionId="s-busy" />);
+    openExportMenu();
+
+    const wordBtn = screen.getByRole("menuitem", { name: /Word/ });
+    fireEvent.click(wordBtn);
+    await waitFor(() =>
+      expect(screen.getByRole("menuitem", { name: "导出中…" })).toBeDisabled(),
+    );
+    expect(screen.getByRole("menuitem", { name: /PPT/ })).toBeDisabled();
+    expect(screen.queryByText(/导出处/)).toBeNull();
+
+    release();
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
   });
 });

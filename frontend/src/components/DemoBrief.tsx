@@ -105,9 +105,19 @@ function LineChart({ chart }: { chart: DemoChart }) {
             <title>{`${points[index]?.label} · ${formatValue(points[index]?.value ?? 0, chart.unit)}`}</title>
           </circle>
         ))}
-        {peak >= 0 && coords[peak] && (
+        {peak >= 0 && coords[peak] && hover === null && (
           <g className="demo-line-peak" aria-hidden="true">
-            <text x={coords[peak][0]} y={Math.max(9, coords[peak][1] - 7)} textAnchor="middle">
+            <text
+              x={Math.min(width - pad - 2, Math.max(pad + 2, coords[peak][0]))}
+              y={coords[peak][1] < pad + 16 ? coords[peak][1] + 14 : coords[peak][1] - 7}
+              textAnchor={
+                coords[peak][0] > width - 34
+                  ? "end"
+                  : coords[peak][0] < 34
+                    ? "start"
+                    : "middle"
+              }
+            >
               峰值
             </text>
           </g>
@@ -204,8 +214,9 @@ function Scatter({ chart }: { chart: DemoChart }) {
     );
   }
   const width = 340;
-  const height = 150;
+  const height = 156;
   const pad = 14;
+  const topPad = outliers.length > 0 ? 24 : pad;
   if (!points.length) {
     return (
       <figure className="demo-chart demo-scatter">
@@ -227,10 +238,10 @@ function Scatter({ chart }: { chart: DemoChart }) {
   if (yMax === yMin) { yMin -= 1; yMax += 1; }
   const map = (point: [number, number]) => {
     const x = pad + ((point[0] - xMin) / (xMax - xMin || 1)) * (width - pad * 2);
-    const y = height - pad - ((point[1] - yMin) / (yMax - yMin || 1)) * (height - pad * 2);
+    const y = height - pad - ((point[1] - yMin) / (yMax - yMin || 1)) * (height - pad - topPad);
     return [
       Math.min(width - pad, Math.max(pad, x)),
-      Math.min(height - pad, Math.max(pad, y)),
+      Math.min(height - pad, Math.max(topPad, y)),
     ] as const;
   };
   return (
@@ -242,7 +253,7 @@ function Scatter({ chart }: { chart: DemoChart }) {
       </figcaption>
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${chart.title}散点图`}>
         <line className="demo-axis" x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} />
-        <line className="demo-axis" x1={pad} y1={pad} x2={pad} y2={height - pad} />
+        <line className="demo-axis" x1={pad} y1={topPad} x2={pad} y2={height - pad} />
         {points.map((point, index) => {
           const [x, y] = map(point);
           return (
@@ -260,7 +271,7 @@ function Scatter({ chart }: { chart: DemoChart }) {
           );
         })}
         {outliers.length > 0 && (
-          <text className="demo-chart-note" x={width - pad} y={pad + 10} textAnchor="end">
+          <text className="demo-chart-note" x={width - pad} y={12} textAnchor="end">
             离群 {outliers.length} 个
           </text>
         )}

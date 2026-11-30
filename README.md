@@ -527,8 +527,14 @@ tests/               pytest 测试
 
 ## 部署
 
-- **Docker**：根目录 `Dockerfile` 两阶段构建（Node 构建前端 + Python 运行时），以非 root 用户运行并带健康检查。容器监听 `0.0.0.0`，必须设置 `APP_ACCESS_TOKEN`，否则进程启动即报错退出。Dockerfile / Render 构建命令会额外安装 `reportlab`，保证 `report.pdf` 开箱可用；自行部署时若未安装，该接口返回 503 并提示安装。
-- **访问令牌**：监听非环回地址（如 Docker / Render 的 `0.0.0.0`）时必须至少设置 `APP_ACCESS_TOKEN` 或 `APP_VIEWER_TOKEN`（后者只读，写请求 403）；本地 `127.0.0.1` 开发可留空。审计日志用 `DATA_AGENT_AUDIT_LOG` 指向 JSONL 文件。
+- **Docker**：根目录 `Dockerfile` 两阶段构建（Node 构建前端 + Python 运行时），预置 ECharts / ECharts-GL 本地共享 bundle（`DATA_AGENT_BUNDLE_CACHE_DIR=/app/bundles`，离线/中国大陆网络免 CDN 等待），以非 root 用户运行、带 `--proxy-headers` 与健康检查。容器监听 `0.0.0.0`，必须设置 `APP_ACCESS_TOKEN`，否则进程启动即报错退出。Dockerfile / Render 构建命令会额外安装 `reportlab`，保证 `report.pdf` 开箱可用；自行部署时若未安装，该接口返回 503 并提示安装。
+- **自托管反向代理清单（Nginx / Caddy）**：将服务部署在自有域名与 TLS 终止反向代理后时，务必检查以下配置：
+  - **禁用流式缓冲**：Nginx 在代理 `location /`（或 `/api/`）下配置 `proxy_buffering off;`、`proxy_cache off;`、`proxy_read_timeout 300s;`（SSE 分析与追问实时逐字输出依赖关闭缓冲；Caddy 默认支持流式透传）。
+  - **上传体大小上限**：Nginx 配置 `client_max_body_size 200m;`（与 `DATA_AGENT_MAX_UPLOAD_BYTES` 对齐，避免大 CSV/Excel/ZIP 被代理提前 413 拦截）。
+  - **代理头与 Cookie 安全**：uvicorn 启动参数携带 `--proxy-headers`（并按需设置 `FORWARDED_ALLOW_IPS`），同时设置 `DATA_AGENT_TRUSTED_PROXY_HOPS=1`（多层 CDN+反代设为实际跳数），确保 HTTPS 下 Cookie 带 `Secure` 属性、HSTS 生效且按真实客户端 IP 限流。
+  - **单进程运行**：`SessionRegistry`、并发槽与内存速率限制为进程内状态，务必保持 `--workers 1`。
+  - **定期清理磁盘**：配置 cron / systemd timer 定期执行 `data-agent clean --include-web`（默认保留近期会话，先移入回收站再到期清理），防止长期运行后 `runs/` 目录无限增长。
+- **访问令牌**：监听非环回地址（如 Docker / Render 的 `0.0.0.0`）时必须至少设置 `APP_ACCESS_TOKEN` 或 `APP_VIEWER_TOKEN`（后者只读，写请求 403）；本地 `127.0.0.1` 开发可留空。启用令牌后 `/docs`、`/redoc`、`/openapi.json` 同样受认证保护；审计日志用 `DATA_AGENT_AUDIT_LOG` 指向 JSONL 文件。
 - **LangSmith**：`langgraph.json` 导出 `data_analysis_agent` 图，可直接创建 LangSmith Deployment；数据集通过 `dataset_id` 或受控 `dataset_path` 提供。
 - **Render**：根目录 `render.yaml` 提供 Blueprint 一键部署（Free 档可直接同步成功）。首次创建 Blueprint 需在 Render 控制台批准首次同步——状态为 `Created` 时 `autoSync` 不生效，批准后推送才会自动同步；文件内注释含 Starter 及以上档位启用持久磁盘的完整配置。Free 实例休眠后容器存储会清空，长期保存数据请启用 S3/R2 后端。
 - **CI**：`.github/workflows/ci.yml` 在 push / PR 时自动执行 ruff、pytest（含 240s 单测超时保护与 `--cov-fail-under=97.8` 覆盖率门禁）与前端类型检查、测试及生产构建。

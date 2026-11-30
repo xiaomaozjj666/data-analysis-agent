@@ -1,3 +1,19 @@
 .shiny-text {
   display: inline-block;
 }
+.shiny-text.is-pausable:hover {
+  animation-play-state: paused;
+}
+@keyframes shiny-text-sweep {
+  from {
+    background-position: 150% center;
+  }
+  to {
+    background-position: -50% center;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shiny-text {
+    animation: none !important;
+  }
+}

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -22,6 +23,7 @@ import time
 from collections import defaultdict, deque
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
@@ -37,7 +39,9 @@ logger = logging.getLogger(__name__)
 _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _RUNTIME_COOKIE = "data_agent_client_id"
 _RUNTIME_SCOPE_RE = re.compile(r"[a-f0-9]{32}")
-_HEALTH_PATHS = {"/api/health", "/api/version", "/api/auth"}
+_AUTH_COOKIE = "data_agent_auth"
+_HEALTH_PATHS = {"/api/health", "/api/version", "/api/auth", "/api/auth/logout"}
+_DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 
 
 def _resolve_bind_host() -> str:
@@ -66,34 +70,112 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
+def _auth_cookie_digest(secret: str, role: str) -> str:
+    """用 HMAC-SHA256 派生认证 Cookie 值，不在浏览器 Cookie 中存放明文令牌。"""
+    return hmac.new(
+        secret.encode("utf-8"),
+        f"data-agent-auth:{role}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _expected_auth_cookie(role: str) -> str:
+    secret = (
+        os.getenv("APP_ACCESS_TOKEN", "").strip()
+        if role == "admin"
+        else os.getenv("APP_VIEWER_TOKEN", "").strip()
+    )
+    return _auth_cookie_digest(secret, role) if secret else ""
+
+
+def _set_auth_cookie(response: Any, request: Request, role: str) -> None:
+    digest = _expected_auth_cookie(role)
+    if not digest:
+        return
+    response.set_cookie(
+        _AUTH_COOKIE,
+        digest,
+        max_age=30 * 24 * 3600,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_auth_cookie(response: Any, request: Request) -> None:
+    response.delete_cookie(
+        _AUTH_COOKIE,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path="/",
+    )
+
+
 def _check_access(request: Request) -> None:
     expected = os.getenv("APP_ACCESS_TOKEN", "").strip()
     viewer = os.getenv("APP_VIEWER_TOKEN", "").strip()
     if not expected and not viewer:
         return
+    has_header = False
     provided = request.headers.get("x-app-token", "")
-    if provided.lower().startswith("bearer "):
-        provided = provided[7:]
-    if not provided:
-        provided = request.headers.get("authorization", "")
+    if provided:
+        has_header = True
         if provided.lower().startswith("bearer "):
             provided = provided[7:]
-    candidate = provided.strip().encode("utf-8")
-    # 编码成 bytes 再比较：hmac.compare_digest 对含非 ASCII 字符的 str 会抛
-    # TypeError（"comparing strings with non-ASCII characters is not
-    # supported"），恶意构造的令牌头会变成 500 而不是 401。按字节比较没有
-    # 这个限制，时序安全性也不变。两个令牌都要比较，避免通过响应时间区分
-    # 「全权令牌」与「只读令牌」。
-    full_ok = bool(expected) and hmac.compare_digest(candidate, expected.encode("utf-8"))
-    viewer_ok = bool(viewer) and hmac.compare_digest(candidate, viewer.encode("utf-8"))
-    if full_ok:
-        request.state.actor = "admin"
-        return
-    if viewer_ok:
-        request.state.actor = "viewer"
-        if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            raise HTTPException(status_code=403, detail="只读令牌不能执行写操作。")
-        return
+    if not has_header:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header:
+            has_header = True
+            provided = (
+                auth_header[7:] if auth_header.lower().startswith("bearer ") else auth_header
+            )
+    if has_header:
+        candidate = provided.strip().encode("utf-8")
+        # 编码成 bytes 再比较：hmac.compare_digest 对含非 ASCII 字符的 str 会抛
+        # TypeError（"comparing strings with non-ASCII characters is not
+        # supported"），恶意构造的令牌头会变成 500 而不是 401。按字节比较没有
+        # 这个限制，时序安全性也不变。两个令牌都要比较，避免通过响应时间区分
+        # 「全权令牌」与「只读令牌」。
+        full_ok = bool(expected) and hmac.compare_digest(candidate, expected.encode("utf-8"))
+        viewer_ok = bool(viewer) and hmac.compare_digest(candidate, viewer.encode("utf-8"))
+        if full_ok:
+            request.state.actor = "admin"
+            request.state.auth_via_header = True
+            return
+        if viewer_ok:
+            request.state.actor = "viewer"
+            request.state.auth_via_header = True
+            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                raise HTTPException(status_code=403, detail="只读令牌不能执行写操作。")
+            return
+        raise HTTPException(status_code=401, detail="需要有效的应用访问令牌。")
+
+    # 未显式携带认证头时，允许同源 HttpOnly 认证 Cookie（供 <iframe> / 新标签打开
+    # 产物预览或 /docs 使用）。同样两个角色都比较以保持恒定时间。
+    cookie_token = request.cookies.get(_AUTH_COOKIE, "").strip().encode("utf-8")
+    if cookie_token:
+        expected_cookie = (
+            _auth_cookie_digest(expected, "admin").encode("utf-8") if expected else b""
+        )
+        viewer_cookie = (
+            _auth_cookie_digest(viewer, "viewer").encode("utf-8") if viewer else b""
+        )
+        full_cookie_ok = bool(expected_cookie) and hmac.compare_digest(
+            cookie_token, expected_cookie
+        )
+        viewer_cookie_ok = bool(viewer_cookie) and hmac.compare_digest(
+            cookie_token, viewer_cookie
+        )
+        if full_cookie_ok:
+            request.state.actor = "admin"
+            return
+        if viewer_cookie_ok:
+            request.state.actor = "viewer"
+            if request.method not in {"GET", "HEAD", "OPTIONS"}:
+                raise HTTPException(status_code=403, detail="只读令牌不能执行写操作。")
+            return
     raise HTTPException(status_code=401, detail="需要有效的应用访问令牌。")
 
 
@@ -293,15 +375,10 @@ def setup_middleware(app) -> None:  # type: ignore[no-untyped-def]
         ).split(",")
         if item.strip()
     ]
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=allowed_origins,
-        allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["*"],
-        expose_headers=["X-Request-ID", "X-API-Version"],
-    )
-    app.add_middleware(GZipMiddleware, minimum_size=1000)
+    # 中间件注册顺序：FastAPI/Starlette 后注册的在外层。
+    # 目标执行顺序（外 → 内）：CORSMiddleware → protect_api → GZipMiddleware，
+    # 确保 401/403/429 提前返回时同样附带 CORS 头，且预检 OPTIONS 直接由 CORS 处理。
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
     @app.middleware("http")
     async def protect_api(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -319,15 +396,19 @@ def setup_middleware(app) -> None:  # type: ignore[no-untyped-def]
 
         response = None
         status_code = 500
+        path = request.url.path
+        is_api = path.startswith("/api/")
+        is_docs = path in _DOCS_PATHS
         with bind_runtime_scope(scope):
             try:
-                # CORS preflight 不携带应用令牌，由 CORSMiddleware 直接处理；
-                # 其余所有 /api/ 方法（包括 GET 与健康检查）都进入限流。
-                if request.method != "OPTIONS" and request.url.path.startswith("/api/"):
+                # CORS preflight 不携带应用令牌，由外层 CORSMiddleware 直接处理；
+                # /docs、/redoc、/openapi.json 在启用访问令牌时同样要求认证。
+                if request.method != "OPTIONS" and (is_api or is_docs):
                     try:
-                        if request.url.path not in {"/api/health", "/api/auth"}:
+                        if path not in {"/api/health", "/api/auth", "/api/auth/logout"}:
                             _check_access(request)
-                        _check_rate_limit(request)
+                        if is_api:
+                            _check_rate_limit(request)
                     except HTTPException as exc:
                         response = JSONResponse(
                             status_code=exc.status_code,
@@ -341,20 +422,20 @@ def setup_middleware(app) -> None:  # type: ignore[no-untyped-def]
                 # （查询串可能含一次性 token 或数据片段）。写操作 INFO，
                 # 拒绝访问 WARNING，便于事后追责与异常探测。
                 actor = getattr(request.state, "actor", "anonymous")
-                if request.url.path.startswith("/api/"):
+                if is_api:
                     if status_code in {401, 403}:
                         logger.warning(
                             "audit denied actor=%s method=%s path=%s status=%s request_id=%s",
                             actor,
                             request.method,
-                            request.url.path,
+                            path,
                             status_code,
                             request_id,
                         )
                         _append_audit(
                             actor=actor,
                             method=request.method,
-                            path=request.url.path,
+                            path=path,
                             status=status_code,
                             request_id=request_id,
                         )
@@ -363,26 +444,42 @@ def setup_middleware(app) -> None:  # type: ignore[no-untyped-def]
                             "audit actor=%s method=%s path=%s status=%s request_id=%s",
                             actor,
                             request.method,
-                            request.url.path,
+                            path,
                             status_code,
                             request_id,
                         )
                         _append_audit(
                             actor=actor,
                             method=request.method,
-                            path=request.url.path,
+                            path=path,
                             status=status_code,
                             request_id=request_id,
                         )
                 response.headers.setdefault("X-Content-Type-Options", "nosniff")
                 response.headers.setdefault("Referrer-Policy", "no-referrer")
                 response.headers.setdefault("X-Frame-Options", "DENY")
+                response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
                 response.headers.setdefault(
                     "Permissions-Policy",
                     "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
                 )
+                if request.url.scheme == "https":
+                    response.headers.setdefault(
+                        "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+                    )
                 response.headers.setdefault("X-API-Version", api.API_VERSION)
                 response.headers["X-Request-ID"] = request_id
+                # 通过认证头验证成功时，下发/刷新同源 HttpOnly 认证 Cookie，
+                # 让同源 <iframe> 产物预览与新标签打开自动鉴权（不再需要把令牌放进 URL）。
+                if (
+                    getattr(request.state, "auth_via_header", False)
+                    and path != "/api/auth/logout"
+                    and status_code < 400
+                    and actor in {"admin", "viewer"}
+                ):
+                    expected_digest = _expected_auth_cookie(actor)
+                    if expected_digest and request.cookies.get(_AUTH_COOKIE) != expected_digest:
+                        _set_auth_cookie(response, request, actor)
                 if new_scope:
                     response.set_cookie(
                         _RUNTIME_COOKIE,
@@ -400,7 +497,7 @@ def setup_middleware(app) -> None:  # type: ignore[no-untyped-def]
                 # 使用固定标签，绝不把 session_id、查询串或原始路径写进指标。
                 matched_route = request.scope.get("route")
                 route = getattr(matched_route, "path", "unresolved")
-                if request.url.path != "/metrics":
+                if path != "/metrics":
                     observe_http_request(request.method, route, status_code, duration)
                 logger.info(
                     json.dumps(
@@ -416,3 +513,12 @@ def setup_middleware(app) -> None:  # type: ignore[no-untyped-def]
                         separators=(",", ":"),
                     )
                 )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=["X-Request-ID", "X-API-Version"],
+    )

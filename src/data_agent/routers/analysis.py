@@ -119,7 +119,8 @@ def _record_provenance(
             usage=result.usage,
         )
     except Exception:
-        logger.exception("Failed to record provenance for session %s", record.session_id)
+        session_id = getattr(record, "session_id", None) or record.workspace.root.name
+        logger.exception("Failed to record provenance for session %s", session_id)
 
 
 async def _await_worker_exit(
@@ -637,6 +638,8 @@ async def chat_stream(session_id: str, request: AnalyzeRequest) -> StreamingResp
     history = _history(record)
     record.cancel_event.clear()
     record.current_task = request.task
+    with record._status_lock:
+        record._chat_active = True
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)
@@ -688,6 +691,8 @@ async def chat_stream(session_id: str, request: AnalyzeRequest) -> StreamingResp
             logger.exception("Chat worker failed for session %s", session_id)
             _safe_emit(loop, queue, ("error", _error_payload(exc, prefix="追问失败：")))
         finally:
+            with record._status_lock:
+                record._chat_active = False
             record.current_task = ""
             record.cancel_event.clear()
             record.run_lock.release()
@@ -726,6 +731,8 @@ async def chat_stream(session_id: str, request: AnalyzeRequest) -> StreamingResp
             # 兜底：客户端在首帧 started 后断开时，worker 未启动，
             # run_lock 不会被 worker 的 finally 释放。手动释放避免会话永久不可用。
             if not worker_started:
+                with record._status_lock:
+                    record._chat_active = False
                 try:
                     record.run_lock.release()
                 except RuntimeError:
@@ -752,22 +759,27 @@ def cancel_analysis(session_id: str) -> dict[str, str]:
     # 把状态回退到 cancelling，而此时 worker 已退出，没有任何线程会再推进到 cancelled，
     # 导致会话永久卡在 cancelling。
     with record._status_lock:
-        if record._analysis_status != "running":
+        if record._analysis_status == "running":
+            record._analysis_status = "cancelling"
+            mode = "analysis"
+        elif getattr(record, "_chat_active", False):
+            mode = "chat"
+        else:
             return {"status": record._analysis_status}
-        record._analysis_status = "cancelling"
     # cancel_event 必须在锁外 set：worker 等待 event 时不会持有 _status_lock，
     # 但持锁调用 event.set() 不会带来收益，反而拉长锁持有时间。
     record.cancel_event.set()
     # Persist so a restart between this call and the worker's unwind does
     # not leave the manifest stuck on "running"; the retry poller relies on
     # seeing "cancelling" to recognize an interrupted analysis.
-    try:
-        api.registry.persist(session_id, record)
-    except Exception:
-        logger.exception(
-            "Failed to persist cancelling status for %s — may show stale state on restart",
-            session_id,
-        )
+    if mode == "analysis":
+        try:
+            api.registry.persist(session_id, record)
+        except Exception:
+            logger.exception(
+                "Failed to persist cancelling status for %s — may show stale state on restart",
+                session_id,
+            )
     return {"status": "cancelling"}
 
 

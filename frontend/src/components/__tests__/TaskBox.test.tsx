@@ -71,16 +71,26 @@ describe("TaskBox 主要操作接线", () => {
     // 普通 Enter 是换行，不触发
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     expect(onRunPlanReview).toHaveBeenCalledTimes(2);
+
+    // 中文输入法合成期间（keyCode 229）Ctrl+Enter 不误提交
+    rerender(<TaskBox {...baseProps} onRunPlanReview={onRunPlanReview} />);
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ctrlKey: true, keyCode: 229 });
+    expect(onRunPlanReview).toHaveBeenCalledTimes(2);
   });
 
-  it("未配置 API Key 时主操作与预设都不可用，且预设给出配置提示", () => {
-    render(<TaskBox {...baseProps} configured={false} />);
+  it("未配置 API Key 时主操作与预设都不可用，预设提示清晰且支持直接打开配置", () => {
+    const onOpenSettings = vi.fn();
+    render(<TaskBox {...baseProps} configured={false} onOpenSettings={onOpenSettings} />);
 
     expect(screen.getByRole("button", { name: "生成计划" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "跳过审阅" })).toBeDisabled();
     const preset = screen.getByRole("button", { name: presets[0].title });
     expect(preset).toBeDisabled();
-    expect(preset).toHaveAttribute("title", "请先在左下角配置 API Key");
+    expect(preset).toHaveAttribute("title", "请先配置 API Key");
+
+    const configureBtn = screen.getByRole("button", { name: "配置 API Key" });
+    fireEvent.click(configureBtn);
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
   it("没有会话时不能生成计划（审阅计划需要已有数据集）", () => {

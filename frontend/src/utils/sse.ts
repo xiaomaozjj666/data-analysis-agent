@@ -61,11 +61,17 @@ async function consumeSSEStream(
       const { value, done } = await reader.read();
       if (!done && options.onChunk) options.onChunk();
       buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      // 兼容反向代理/网关发出的 CRLF（\r\n\r\n）分隔符；在累加后的 buffer 上归一化，
+      // 即使 \r 与 \n 落在相邻 chunk 边界也能正确拆块。
+      buffer = buffer.replace(/\r\n/g, "\n");
       const blocks = buffer.split("\n\n");
       buffer = blocks.pop() || "";
       for (const block of blocks) {
         // 过滤空行和 SSE 注释行（": keep-alive"），避免被当作无 event 的块。
-        const lines = block.split("\n").filter((line) => line.length > 0 && !line.startsWith(":"));
+        const lines = block
+          .split("\n")
+          .map((line) => line.replace(/\r$/, ""))
+          .filter((line) => line.length > 0 && !line.startsWith(":"));
         const event = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
         const dataText = lines.find((line) => line.startsWith("data:"))?.slice(5).trim();
         if (!event || !dataText) continue;

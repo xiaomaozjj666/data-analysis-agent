@@ -49,7 +49,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
 
   // 所有 UI 状态从 Zustand store 获取，与原 App.tsx 同源。
   const {
-    session, task, plan, completed, running, stopping,
+    session, task, running, stopping,
     setRunning, setError, setResult, setPlan, setCompleted,
     setCurrentNodeTitle, setRetryOffer, setAwaitingApproval, setStepProgress,
     setPendingObjective, setPlanSource, setReplanReason, setElapsedSeconds, setToolTrace, setReasoning,
@@ -189,6 +189,9 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
       idleTimeout = window.setTimeout(() => controller.abort(), 180000);
     };
     resetIdleTimeout();
+    const isViewingThisSession = () =>
+      useSessionStore.getState().session?.id === session.id &&
+      runningSessionIdRef.current === session.id;
     // 慢响应软提示：60 秒未收到任何业务事件（心跳不算）时，在当前节点
     // 标题后追加提示，缓解"卡住了吗？"的焦虑。区别于 180s idle 硬断线：
     // 这里只提示不中断，单次 LLM 调用超过 1 分钟很常见。
@@ -197,7 +200,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
     const resetSlowTimer = () => {
       if (slowTimer != null) window.clearTimeout(slowTimer);
       slowTimer = window.setTimeout(() => {
-        if (session.id !== runningSessionIdRef.current) return;
+        if (!isViewingThisSession()) return;
         setCurrentNodeTitle((current) => {
           const base = current || "正在分析";
           return base.includes(SLOW_HINT) ? base : `${base}${SLOW_HINT}`;
@@ -205,7 +208,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
       }, 60000);
     };
     resetSlowTimer();
-    // 节流刷新：将缓冲区内容批量写入 state，避免每个 token 都触发 ReactMarkdown 重解析。
+    // 节流刷新：将缓冲区内容批量追加写入 state，避免每个 token 都触发 ReactMarkdown 重解析。
     // 定义在 try 之前，以便 complete/cancelled/error/finally 都能调用。
     const flushReportBuffer = () => {
       if (reportFlushTimerRef.current != null) {
@@ -215,9 +218,11 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
       if (reportBufferRef.current) {
         const buffered = reportBufferRef.current;
         reportBufferRef.current = "";
+        if (!isViewingThisSession()) return;
+        const latest = useAnalysisStore.getState();
         setResult((prev) => prev
-          ? { ...prev, response: buffered }
-          : { response: buffered, artifacts: [], plan, completed_steps: completed }
+          ? { ...prev, response: (prev.response || "") + buffered }
+          : { response: buffered, artifacts: [], plan: latest.plan, completed_steps: latest.completed }
         );
       }
     };
@@ -238,16 +243,16 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
       // error 事件抛出的异常会被 consumeSSEStream 重新抛出，落到下面的 catch。
       await consumeSSEStream(response, {
         [SSE_EVENT_TYPES.STARTED]: () => {
-          if (session.id === runningSessionIdRef.current) setCurrentNodeTitle("后端已接收任务");
+          if (isViewingThisSession()) setCurrentNodeTitle("后端已接收任务");
         },
         [SSE_EVENT_TYPES.PROGRESS]: (data) => {
-          if (session.id === runningSessionIdRef.current) setCurrentNodeTitle(data.title || "正在分析");
+          if (isViewingThisSession()) setCurrentNodeTitle(data.title || "正在分析");
         },
         [SSE_EVENT_TYPES.VALIDATE_DATASET]: () => {
-          if (session.id === runningSessionIdRef.current) setCurrentNodeTitle("正在检查数据集结构");
+          if (isViewingThisSession()) setCurrentNodeTitle("正在检查数据集结构");
         },
         [SSE_EVENT_TYPES.PLAN_ANALYSIS]: (data) => {
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             setPlan(data.plan || []);
             setCurrentNodeTitle("正在规划分析步骤");
           }
@@ -255,7 +260,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
         [SSE_EVENT_TYPES.PLAN_READY]: (data) => {
           // plan_only=true 时后端在 plan_analysis 后结束流并发送 plan_ready，
           // 前端进入待审阅状态，等待用户编辑并批准计划再执行。
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             setPlan(data.plan || []);
             setPendingObjective(data.objective || "");
             // 计划来源：fallback 时面板会提示"模型未返回结构化计划"
@@ -274,7 +279,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
           // 当前步骤的执行进度（百分比 / 工具调用数 / 提示文案）；
           // step_index/total_steps 为复合进度上下文，PlanPanel 据此渲染
           // "步骤 2/4 · 第 3 次工具调用"，旧后端无此字段时隐藏前缀。
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             setStepProgress({
               progress: data.progress || 0,
               toolCalls: data.tool_calls || 0,
@@ -285,12 +290,12 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
           }
         },
         [SSE_EVENT_TYPES.EXECUTE_STEP]: () => {
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             setCurrentNodeTitle((current) => current || "正在执行分析步骤");
           }
         },
         [SSE_EVENT_TYPES.REPLAN]: (data) => {
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             setCompleted(data.completed_steps || []);
             // 计划被调整/提前收尾时把原因留下来（如"已用完分析预算"），
             // 否则用户只看到"步骤变少了"却不知道为什么。
@@ -302,27 +307,28 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
           // DeepSeek reasoning_content：流式思考过程。开始接收时打开 streaming 标记，
           // ReportView 顶部的 ReasoningBlock 会自动展开；接收完后由 report_chunk / complete
           // 阶段自然关闭 streaming。思考过程让用户看到 Agent 的推理链路，减少"黑盒等待"焦虑。
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             if (!data.chunk) return;
             setReasoningStreaming(true);
             setReasoning((prev) => prev + (data.chunk || ""));
           }
         },
         [SSE_EVENT_TYPES.FINALIZE]: () => {
-          if (session.id === useSessionStore.getState().session?.id) {
+          if (isViewingThisSession()) {
             setCurrentNodeTitle("正在汇总最终报告");
             // finalize 阶段开始输出报告正文，思考过程已结束，关闭 streaming
             setReasoningStreaming(false);
             // 创建空壳 result，让 ReportView 立即显示"正在生成报告…"占位，
             // 后续 report_chunk 事件会逐字追加 response，实现流式打字效果。
-            setResult((prev) => prev || { response: "", artifacts: [], plan, completed_steps: completed });
+            const latest = useAnalysisStore.getState();
+            setResult((prev) => prev || { response: "", artifacts: [], plan: latest.plan, completed_steps: latest.completed });
           }
         },
         [SSE_EVENT_TYPES.REPORT_CHUNK]: (data) => {
           // 流式报告：逐字追加，用户看着报告逐字写出，而不是等 30-60 秒看完整报告。
           // 节流：不直接 setResult（每个 token 触发 ReactMarkdown 全量重解析 AST），
           // 而是写入 ref 缓冲，80ms 批量刷新一次。长报告（5000+ 字）在低端设备更流畅。
-          if (session.id === useSessionStore.getState().session?.id) {
+          if (isViewingThisSession()) {
             reportBufferRef.current += (data.chunk || "");
             if (reportFlushTimerRef.current == null) {
               reportFlushTimerRef.current = window.setTimeout(() => {
@@ -330,10 +336,11 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
                 if (reportBufferRef.current) {
                   const buffered = reportBufferRef.current;
                   reportBufferRef.current = "";
-                  if (session.id === useSessionStore.getState().session?.id) {
+                  if (isViewingThisSession()) {
+                    const latest = useAnalysisStore.getState();
                     setResult((prev) => prev
-                      ? { ...prev, response: buffered }
-                      : { response: buffered, artifacts: [], plan, completed_steps: completed }
+                      ? { ...prev, response: (prev.response || "") + buffered }
+                      : { response: buffered, artifacts: [], plan: latest.plan, completed_steps: latest.completed }
                     );
                   }
                 }
@@ -343,7 +350,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
         },
         [SSE_EVENT_TYPES.TOOL_CALL]: (data) => {
           // 工具调用开始：追加到时间线，让用户看到 ReAct 内部正在做什么
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             setToolTrace((prev) => [...prev, {
               call_id: data.call_id,
               name: data.name,
@@ -355,7 +362,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
         },
         [SSE_EVENT_TYPES.TOOL_RESULT]: (data) => {
           // 工具调用结束：更新对应 call_id 的状态和耗时
-          if (session.id === runningSessionIdRef.current) {
+          if (isViewingThisSession()) {
             setToolTrace((prev) => prev.map((item) => item.call_id === data.call_id
               ? { ...item, status: "done", output_preview: data.output_preview, duration_ms: data.duration_ms }
               : item
@@ -366,7 +373,7 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
           // complete 帧仍需记录 completedPayload，以便结束后 setRunning(false)
           // 和刷新 history，让历史列表反映新状态（即使用户已切到历史会话）。
           completedPayload = data;
-          if (session.id === useSessionStore.getState().session?.id) {
+          if (isViewingThisSession()) {
             // 清除节流定时器并丢弃缓冲：complete 帧的 data 是权威最终结果，
             // pending flush 不得覆盖它。
             if (reportFlushTimerRef.current != null) {
@@ -393,25 +400,36 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
         },
         [SSE_EVENT_TYPES.CANCELLED]: (data) => {
           // 仅在用户未通过 stopAnalysis 主动取消时显示后端取消消息，避免重复 setError。
-          if (!cancelRequested.current && session.id === runningSessionIdRef.current) {
+          if (!cancelRequested.current && isViewingThisSession()) {
             setError(data.message || "分析已取消。");
           }
           // 立即刷新缓冲：让用户看到取消前已生成的报告内容
           flushReportBuffer();
           // 取消时退出审批模式，避免 UI 卡在待审阅状态
-          setAwaitingApproval(false);
-          setStepProgress(null);
-          // 断点续跑：取消时若有已完成步骤，提供"继续分析"入口
-          if (completed.length > 0) {
-            setRetryOffer({ task: nextTask, reason: "cancelled", canResume: true, plan, completed });
+          if (isViewingThisSession()) {
+            setAwaitingApproval(false);
+            setStepProgress(null);
+            // 断点续跑：读取 store 最新 completed/plan，避免闭包陈旧导致新分析无法续跑
+            const latest = useAnalysisStore.getState();
+            if (latest.completed.length > 0) {
+              setRetryOffer({
+                task: nextTask,
+                reason: "cancelled",
+                canResume: true,
+                plan: latest.plan,
+                completed: latest.completed,
+              });
+            }
           }
         },
         [SSE_EVENT_TYPES.ERROR]: (data) => {
           // 立即刷新缓冲：让用户看到出错前已生成的报告内容
           flushReportBuffer();
           // 出错时退出审批模式，避免 UI 卡在待审阅状态
-          setAwaitingApproval(false);
-          setStepProgress(null);
+          if (isViewingThisSession()) {
+            setAwaitingApproval(false);
+            setStepProgress(null);
+          }
           notifyAnalysisDone("分析失败", data.message || "数据分析任务执行出错");
           throw new Error(data.message || "分析失败");
         },
@@ -448,9 +466,10 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
       }
     } catch (err) {
       const error = err as Error;
-      // 通用：取消/失败时若有已完成步骤，附加 canResume 标记让重试栏显示"继续分析"
-      const resumePayload: RetryOffer | null = completed.length > 0
-        ? { task: nextTask, canResume: true, plan, completed }
+      // 通用：取消/失败时读取 store 最新 completed/plan，避免闭包陈旧导致新分析无法续跑
+      const latest = useAnalysisStore.getState();
+      const resumePayload: RetryOffer | null = latest.completed.length > 0
+        ? { task: nextTask, canResume: true, plan: latest.plan, completed: latest.completed }
         : null;
       if (error.name === "AbortError" && cancelRequested.current) {
         // 用户主动停止：错误文案由 stopAnalysis 统一管理（含"取消中→已停止"

@@ -551,6 +551,8 @@ def test_frontend_catchall_blocks_traversal_and_symlink(tmp_path, monkeypatch):
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text("<html>spa</html>", encoding="utf-8")
+    (dist / "assets" / "app-abc123.js").write_text("console.log(1)", encoding="utf-8")
+    (dist / "favicon.svg").write_text("<svg/>", encoding="utf-8")
     (dist / "app.js").write_text("console.log(1)", encoding="utf-8")
     secret = tmp_path / "secret.txt"
     secret.write_text("top secret", encoding="utf-8")
@@ -560,9 +562,18 @@ def test_frontend_catchall_blocks_traversal_and_symlink(tmp_path, monkeypatch):
     client = TestClient(api.app)
 
     assert client.get("/some/route").status_code == 200
+    hashed_asset = client.get("/assets/app-abc123.js")
+    assert hashed_asset.status_code == 200
+    assert hashed_asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+    # 根目录未带哈希的文件（favicon.svg / app.js 等）绝不能设 immutable
     static = client.get("/app.js")
     assert static.status_code == 200
-    assert static.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert static.headers["cache-control"] == "public, max-age=3600"
+    assert "immutable" not in client.get("/favicon.svg").headers["cache-control"]
+    assert "no-cache" in client.get("/index.html").headers["cache-control"]
+    # 缺失的 /assets/* 返回 404 而非回退到 index.html
+    assert client.get("/assets/missing-chunk.js").status_code == 404
 
     # URL 编码的 ../ 穿越：不得泄露 dist 外文件内容
     traversal = client.get("/%2e%2e/secret.txt")

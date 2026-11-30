@@ -14,30 +14,57 @@ interface UseThemeResult {
 // 跟随系统模式下（localStorage 无值），监听 prefers-color-scheme 变化实时切换，
 // 让 macOS 自动深色模式等场景能即时响应。用户手动切换后写入 localStorage，
 // 不再跟随系统。
-function useTheme(): UseThemeResult {
-  const [theme, setTheme] = useState<Theme>(() => {
+function readSavedTheme(): Theme | null {
+  try {
     const saved = window.localStorage.getItem(THEME_KEY);
     if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // 隐私模式/存储禁用时忽略
+  }
+  return null;
+}
+
+function writeSavedTheme(value: Theme): void {
+  try {
+    window.localStorage.setItem(THEME_KEY, value);
+  } catch {
+    // 存储不可用时仅当前会话生效
+  }
+}
+
+function useTheme(): UseThemeResult {
+  const [theme, setThemeState] = useState<Theme>(() => {
+    const saved = readSavedTheme();
+    if (saved) return saved;
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    window.localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
-  // 跟随系统模式：localStorage 被清除后，监听系统主题变化
+  // 跟随系统模式：仅在用户尚未显式手动选择（localStorage 无值）时跟随系统主题变化。
+  // 首次挂载不再向 localStorage 写入默认值，确保系统切换深浅色时能实时响应。
   useEffect(() => {
     const mediaQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (!mediaQuery) return;
     const handler = (e: MediaQueryListEvent) => {
-      // 仅在用户未手动选择（localStorage 无值）时跟随系统
-      if (!window.localStorage.getItem(THEME_KEY)) {
-        setTheme(e.matches ? "dark" : "light");
+      if (!readSavedTheme()) {
+        setThemeState(e.matches ? "dark" : "light");
       }
     };
     mediaQuery.addEventListener?.("change", handler);
     return () => mediaQuery.removeEventListener?.("change", handler);
   }, []);
-  const toggle = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);
+  const setTheme = useCallback((next: Theme) => {
+    writeSavedTheme(next);
+    setThemeState(next);
+  }, []);
+  const toggle = useCallback(() => {
+    setThemeState((t) => {
+      const next: Theme = t === "dark" ? "light" : "dark";
+      writeSavedTheme(next);
+      return next;
+    });
+  }, []);
   return { theme, toggle, setTheme };
 }
 

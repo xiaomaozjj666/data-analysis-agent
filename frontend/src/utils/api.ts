@@ -111,15 +111,18 @@ async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise
 
 // 带进度回调的文件上传：fetch 不支持上传进度，改用 XHR 的 upload.onprogress。
 // 行为与 api() 对齐：自动带 X-App-Token、非 2xx 抛 ApiError（复用 describeApiError）、
-// 支持 AbortSignal 取消（抛标准 AbortError，调用方可用 error.name 判断）。
+// 支持 AbortSignal 取消（抛标准 AbortError，调用方可用 error.name 判断）、支持超时兜底。
 // 不设 Content-Type，由浏览器为 FormData 自动生成 multipart boundary。
 interface UploadOptions {
   onProgress?: (percent: number) => void;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
+const DEFAULT_UPLOAD_TIMEOUT_MS = 120_000;
+
 function uploadWithProgress<T = unknown>(path: string, form: FormData, options: UploadOptions = {}): Promise<T> {
-  const { onProgress, signal } = options;
+  const { onProgress, signal, timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS } = options;
   return new Promise<T>((resolve, reject) => {
     // 已取消的请求不需要（也不应该）创建 XHR：浏览器会立刻触发一次 abort，
     // 白白占用连接池槽位。
@@ -129,6 +132,7 @@ function uploadWithProgress<T = unknown>(path: string, form: FormData, options: 
     }
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_URL}${path}`);
+    xhr.timeout = timeoutMs;
     const headers = requestHeaders();
     for (const [key, value] of Object.entries(headers)) xhr.setRequestHeader(key, value);
     const onAbort = () => xhr.abort();
@@ -155,11 +159,62 @@ function uploadWithProgress<T = unknown>(path: string, form: FormData, options: 
       if (signal) signal.removeEventListener("abort", onAbort);
       reject(new TypeError("网络错误，上传失败，请检查连接后重试。"));
     };
+    xhr.ontimeout = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      reject(new Error("文件上传超时，请检查网络连接或拆分文件后重试。"));
+    };
     xhr.onabort = () => {
       if (signal) signal.removeEventListener("abort", onAbort);
       reject(new DOMException("Aborted", "AbortError"));
     };
     xhr.send(form);
+  });
+}
+
+// 退出登录 / 切换令牌：通知后端清除鉴权 Cookie（若启用），并移除本地令牌。
+// 无论后端请求是否成功都确保清理客户端令牌，避免网络异常阻塞用户切换身份。
+async function logout(): Promise<void> {
+  try {
+    await api("/api/auth/logout", { method: "POST", timeoutMs: 8000 });
+  } catch {
+    // 后端不可达或旧版无此接口时仍完成客户端退出
+  } finally {
+    try {
+      window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+    } catch {
+      // 隐私模式禁用存储时忽略
+    }
+  }
+}
+
+interface CleanupEmptyOptions {
+  dryRun?: boolean;
+  confirm?: boolean;
+  keepSessionIds?: string[];
+}
+
+interface CleanupEmptyResult {
+  dry_run?: boolean;
+  moved?: number;
+  trash_dir?: string | null;
+  failed?: string[];
+  kept_protected?: number;
+  candidates?: { id: string; path: string; size: number }[];
+  total_size_mb?: number;
+  hint?: string;
+}
+
+// 清理空会话：将无对话与无结论的空壳会话移入后端回收站（可恢复）。
+function cleanupEmptySessions(options: CleanupEmptyOptions = {}): Promise<CleanupEmptyResult> {
+  const { dryRun = false, confirm = !dryRun, keepSessionIds = [] } = options;
+  return api<CleanupEmptyResult>("/api/sessions/cleanup-empty", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      dry_run: dryRun,
+      confirm,
+      keep_session_ids: keepSessionIds,
+    }),
   });
 }
 
@@ -181,4 +236,15 @@ async function fetchJsonWithTimeout<T = unknown>(path: string, timeoutMs = 10_00
   }
 }
 
-export { api, requestHeaders, describeApiError, ApiError, uploadWithProgress, fetchJsonWithTimeout };
+export {
+  api,
+  requestHeaders,
+  describeApiError,
+  ApiError,
+  uploadWithProgress,
+  fetchJsonWithTimeout,
+  logout,
+  cleanupEmptySessions,
+  type CleanupEmptyOptions,
+  type CleanupEmptyResult,
+};

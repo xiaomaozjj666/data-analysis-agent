@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 from email.utils import formatdate
@@ -38,8 +39,10 @@ from data_agent.workspace import _atomic_write_text
 from ._artifacts import (  # noqa: F401
     _BUNDLE_CACHE_MAX,
     _BUNDLE_TEXT_CACHE,
+    _PREVIEW_GZIP_LEVEL,
     _PREVIEW_TEXT_CANDIDATES,
     _get_prepared_preview,
+    _get_prepared_preview_gzip,
     _harden_preview_document,
     _inject_gl_refresh_fix,
     _inject_legend_anchor_fix,
@@ -154,24 +157,48 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
     if path.suffix.lower() != ".html":
         raise HTTPException(status_code=415, detail="该产物不支持在线预览。")
     etag = _preview_etag(path)
+    preview_frame_headers = {
+        "X-Frame-Options": "SAMEORIGIN",
+        "Content-Security-Policy": "frame-ancestors 'self'",
+    }
     # 条件请求：文件未变（ETag 一致）时直接返回 304，前端复用其 LRU 缓存，
     # 既避免重复下载内联后的大体积 HTML（Plotly 约 3.5MB），又保证文件一旦
     # 被重写（如重新生成图表）缓存立即失效、拿到最新内容，永不滞留旧版乱码。
     if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers={"ETag": etag})
-    # 准备结果缓存命中：文件未变时直接复用上次注入/修复完成的文档，
-    # 省去重读文件 + 三段注入 + 内联 bundle 的重复开销。
-    cached_html = _get_prepared_preview(path)
-    if cached_html is not None:
-        return Response(
-            content=cached_html,
-            media_type="text/html",
-            headers={
-                "Cache-Control": "private, no-store",
-                "ETag": etag,
-                "Last-Modified": formatdate(path.stat().st_mtime, usegmt=True),
-            },
-        )
+        return Response(status_code=304, headers={"ETag": etag, **preview_frame_headers})
+    wants_gzip = "gzip" in request.headers.get("accept-encoding", "").lower()
+    last_modified = formatdate(path.stat().st_mtime, usegmt=True)
+    # 准备结果缓存命中：文件未变时直接复用上次注入/修复完成的文档（及预压缩
+    # gzip 字节），省去重读文件 + 注入 + 内联 bundle + 反复 gzip ~4.8MB 的开销。
+    if wants_gzip:
+        cached_gz = _get_prepared_preview_gzip(path)
+        if cached_gz is not None:
+            return Response(
+                content=cached_gz,
+                media_type="text/html; charset=utf-8",
+                headers={
+                    "Cache-Control": "private, no-store",
+                    "ETag": etag,
+                    "Last-Modified": last_modified,
+                    "Content-Encoding": "gzip",
+                    "Vary": "Accept-Encoding",
+                    **preview_frame_headers,
+                },
+            )
+    else:
+        cached_html = _get_prepared_preview(path)
+        if cached_html is not None:
+            return Response(
+                content=cached_html,
+                media_type="text/html",
+                headers={
+                    "Cache-Control": "private, no-store",
+                    "ETag": etag,
+                    "Last-Modified": last_modified,
+                    "Vary": "Accept-Encoding",
+                    **preview_frame_headers,
+                },
+            )
     # 旧版生成器（<2026-08）的三个问题统一修复后再内联 bundle：
     # 1) to_html 脚本块闭合标签被误转义导致预览空白；
     # 2) 暗色脚本 relayout 键带 'layout.' 前缀被 Plotly v3 静默忽略；
@@ -189,6 +216,21 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
     html_text = _inline_echarts_gl_bundle(record, html_text)
     html_text = _inline_echarts_bundle(record, html_text)
     html_text = _harden_preview_document(html_text)
+    if wants_gzip:
+        gz_bytes = gzip.compress(html_text.encode("utf-8"), compresslevel=_PREVIEW_GZIP_LEVEL)
+        _put_prepared_preview(path, html_text, gzipped=gz_bytes)
+        return Response(
+            content=gz_bytes,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Cache-Control": "private, no-store",
+                "ETag": etag,
+                "Last-Modified": last_modified,
+                "Content-Encoding": "gzip",
+                "Vary": "Accept-Encoding",
+                **preview_frame_headers,
+            },
+        )
     _put_prepared_preview(path, html_text)
     return Response(
         content=html_text,
@@ -196,7 +238,9 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
         headers={
             "Cache-Control": "private, no-store",
             "ETag": etag,
-            "Last-Modified": formatdate(path.stat().st_mtime, usegmt=True),
+            "Last-Modified": last_modified,
+            "Vary": "Accept-Encoding",
+            **preview_frame_headers,
         },
     )
 
@@ -211,6 +255,7 @@ def download_artifact(session_id: str, filename: str) -> Response:
         )
         html_text = _inject_legend_anchor_fix(html_text)
         html_text = _inject_modebar_i18n(html_text)
+        html_text = _inject_gl_refresh_fix(html_text)
         html_text = _inline_plotly_bundle(record, html_text)
         html_text = _inline_echarts_gl_bundle(record, html_text)
         html_text = _inline_echarts_bundle(record, html_text)
@@ -482,12 +527,15 @@ def edit_chart(session_id: str, filename: str, request: ChartEditRequest) -> dic
         if request.title is not None:
             workspace.update_artifact_description(html_path, display_title)
             try:
-                api.registry._persist_locked(session_id, record)
+                with api.registry._lock:
+                    api.registry._persist_locked(session_id, record)
             except Exception:
                 # 持久化失败不影响本次编辑结果，仅记录
                 import logging
 
                 logging.getLogger(__name__).exception("Failed to persist manifest after chart edit")
+        # 无论修改标题还是主色，磁盘 HTML/.plotly.json 均已更新，同步远端存储。
+        api.registry._sync_storage(session_id, workspace.root)
         return {"status": "ok", "message": "图表已更新。"}
     finally:
         record.run_lock.release()

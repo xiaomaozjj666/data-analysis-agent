@@ -67,7 +67,10 @@ function formatRelativeTime(timestamp: number | undefined): string {
 // 把会话按 created_at 分组：今天 / 昨天 / 本周 / 更早。
 // 参考 Linear / Notion / VSCode 的历史列表分组惯例——人类记不住具体时间，
 // 但能记住"昨天那次分析"，分组让用户快速定位。
-function groupSessionsByTime(sessions: HistorySessionItem[] | null | undefined): SessionGroup[] {
+function groupSessionsByTime(
+  sessions: HistorySessionItem[] | null | undefined,
+  order: "recent" | "earliest" = "recent",
+): SessionGroup[] {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
   const startOfYesterday = startOfToday - 86400;
@@ -82,12 +85,14 @@ function groupSessionsByTime(sessions: HistorySessionItem[] | null | undefined):
     else if (ts >= startOfWeek) groups.thisWeek.push(item);
     else groups.earlier.push(item);
   }
-  return [
+  const ordered: SessionGroup[] = [
     { label: "今天", items: groups.today },
     { label: "昨天", items: groups.yesterday },
     { label: "本周", items: groups.thisWeek },
     { label: "更早", items: groups.earlier },
-  ].filter((group) => group.items.length > 0);
+  ];
+  if (order === "earliest") ordered.reverse();
+  return ordered.filter((group) => group.items.length > 0);
 }
 
 // 历史会话状态描述：圆点 class + 中文标签，供 list item 渲染。
@@ -97,6 +102,8 @@ function describeHistoryStatus(status: string | undefined): HistoryStatusDescrip
       return { dot: "is-done", label: "已完成" };
     case "running":
       return { dot: "is-running", label: "运行中" };
+    case "awaiting_approval":
+      return { dot: "is-awaiting", label: "待审阅" };
     case "cancelling":
       return { dot: "is-cancelling", label: "取消中" };
     case "cancelled":

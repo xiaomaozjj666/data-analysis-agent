@@ -24,18 +24,10 @@ import React, {
   useState,
 } from "react";
 import { AccessGate, Metric } from "./components/AccessGate";
-import ArtifactCenter from "./components/ArtifactCenter";
-import CommentsPanel from "./components/CommentsPanel";
-import ConversationThread from "./components/ConversationThread";
 import DatasetOverview from "./components/DatasetOverview";
-import DemoBrief from "./components/DemoBrief";
 import MetricsEditor from "./components/MetricsEditor";
 import EmptyWorkspace from "./components/EmptyWorkspace";
 import HistoryPanel from "./components/HistoryPanel";
-import PlanPanel from "./components/PlanPanel";
-import PreviewModal from "./components/PreviewModal";
-import SalesAudit, { SALES_BRIEF_TASK } from "./components/SalesAudit";
-import SchedulePanel from "./components/SchedulePanel";
 import SettingsPanel from "./components/SettingsPanel";
 import TaskBox from "./components/TaskBox";
 import WorkspaceTabs from "./components/WorkspaceTabs";
@@ -49,6 +41,7 @@ import Reveal from "./components/rb/Reveal";
 import {
   ACTIVE_ANALYSIS_STATES,
   MAX_UPLOAD_BYTES_CLIENT,
+  SALES_BRIEF_TASK,
   createCommandActions,
 } from "./constants";
 import useAnalysisRunner from "./hooks/useAnalysisRunner";
@@ -74,21 +67,26 @@ import type {
   RetryOffer,
   Session,
 } from "./types";
-import { api, ApiError, uploadWithProgress } from "./utils/api";
+import { api, ApiError, logout as logoutApi, uploadWithProgress } from "./utils/api";
 import { wait } from "./utils/format";
 import {
   restoreCompletedAnalysis,
   restoreFollowUps,
   restoreKernel,
 } from "./utils/sessionRestore";
-// 代码分割/懒加载（#16）：重型组件延迟加载，减小首次 bundle 体积。
-// - CommandPalette / HelpPanel：弹层，仅在用户触发（Cmd+K / ?）时显示
-// - ReportView：含 ReactMarkdown，仅在分析完成后渲染（result 非空）
-// - DataTable：含搜索/排序逻辑，仅在切到"数据" Tab 时渲染
+// 代码分割/懒加载：重型非首屏面板、Tab 与弹层延迟加载，显著减小首屏 JS 体积。
 const DataTable = React.lazy(() => import("./components/DataTable"));
 const ReportView = React.lazy(() => import("./components/ReportView"));
 const CommandPalette = React.lazy(() => import("./components/CommandPalette"));
 const HelpPanel = React.lazy(() => import("./components/HelpPanel"));
+const SalesAudit = React.lazy(() => import("./components/SalesAudit"));
+const DemoBrief = React.lazy(() => import("./components/DemoBrief"));
+const PreviewModal = React.lazy(() => import("./components/PreviewModal"));
+const SchedulePanel = React.lazy(() => import("./components/SchedulePanel"));
+const ConversationThread = React.lazy(() => import("./components/ConversationThread"));
+const ArtifactCenter = React.lazy(() => import("./components/ArtifactCenter"));
+const PlanPanel = React.lazy(() => import("./components/PlanPanel"));
+const CommentsPanel = React.lazy(() => import("./components/CommentsPanel"));
 const LANGSMITH_STATUS = {
   configured: { label: "追踪已配置", dot: "online" },
   missing_key: { label: "未配置（可选）", dot: "" },
@@ -121,9 +119,11 @@ function App() {
     authRequired,
     authenticated,
     authReady,
+    authRole,
     setAuthRequired,
     setAuthenticated,
     setAuthReady,
+    setAuthRole,
     // 配置（apiKey/effort/thinking 的编辑逻辑已移至 SettingsPanel；
     // setSettings/setEffort/setThinking 仍供 useAuthBootstrap 初始化）
     settings,
@@ -204,6 +204,7 @@ function App() {
     historyError,
     historyExpanded,
     switchingSessionId,
+    setHistory,
     setHistoryExpanded,
     setSwitchingSessionId,
     // 计时：running 时由 setInterval 每秒刷新；非 running 时由
@@ -344,6 +345,15 @@ function App() {
   );
 
   useEffect(() => {
+    document.documentElement.classList.toggle("sidebar-drawer-open", sidebarOpen);
+    document.body.classList.toggle("sidebar-drawer-open", sidebarOpen);
+    return () => {
+      document.documentElement.classList.remove("sidebar-drawer-open");
+      document.body.classList.remove("sidebar-drawer-open");
+    };
+  }, [sidebarOpen]);
+
+  useEffect(() => {
     if (!sidebarOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -403,10 +413,11 @@ function App() {
   });
 
   // 认证引导 + 鉴权就绪后拉取历史（提取至 useAuthBootstrap）。
-  useAuthBootstrap({
+  const { refreshAuth } = useAuthBootstrap({
     setAuthRequired,
     setAuthenticated,
     setAuthReady,
+    setAuthRole,
     setSettings,
     setEffort,
     setThinking,
@@ -416,6 +427,75 @@ function App() {
     authRequired,
     authenticated,
   });
+
+  // 鉴权通过后平滑刷新配置与历史，替代整页 window.location.reload()。
+  const handleAuthenticated = useCallback(async () => {
+    setError("");
+    await refreshAuth();
+  }, [refreshAuth, setError]);
+
+  // 退出登录 / 切换令牌：中止在途请求、清理后端 Cookie 与客户端状态，平滑切回 AccessGate。
+  const handleLogout = useCallback(async () => {
+    analysisController.current?.abort();
+    chatControllerRef.current?.abort();
+    retryController.current?.abort();
+    uploadControllerRef.current?.abort();
+    closeArtifactPreview();
+    setSidebarOpen(false);
+    setCommandOpen(false);
+    setCommandQuery("");
+    setHelpOpen(false);
+    setSchedulesOpen(false);
+    setKeyOpen(false);
+    await logoutApi();
+    setSession(null);
+    setHistory([]);
+    setResult(null);
+    setAuditReport(null);
+    setPlan([]);
+    setCompleted([]);
+    setCurrentNodeTitle("");
+    setRetryOffer(null);
+    setFollowUps([]);
+    setFollowUpInput("");
+    setAwaitingApproval(false);
+    setPendingObjective("");
+    setStepProgress(null);
+    setTask("");
+    setError("");
+    setAuthRole(null);
+    setAuthenticated(false);
+  }, [
+    analysisController,
+    chatControllerRef,
+    closeArtifactPreview,
+    setCommandOpen,
+    setCommandQuery,
+    setHelpOpen,
+    setSchedulesOpen,
+    setKeyOpen,
+    setSession,
+    setHistory,
+    setResult,
+    setPlan,
+    setCompleted,
+    setCurrentNodeTitle,
+    setRetryOffer,
+    setFollowUps,
+    setFollowUpInput,
+    setAwaitingApproval,
+    setPendingObjective,
+    setStepProgress,
+    setTask,
+    setError,
+    setAuthRole,
+    setAuthenticated,
+  ]);
+
+  const openSettings = useCallback(() => {
+    setSidebarOpen(false);
+    setKeyOpen(true);
+  }, [setKeyOpen]);
 
   // 切换到历史会话：拉取完整 session payload，并恢复 result/plan/completed。
   // 失败时（404 等）按 handleSessionLost 处理，避免遗留半残状态。
@@ -481,14 +561,15 @@ function App() {
     }
   };
 
-  // 会话增删改：导入 / 删除 / 重命名（提取至 useSessionMutations）。
+  // 会话增删改：导入 / 删除 / 重命名 / 清理空会话（提取至 useSessionMutations）。
   // 在 selectSession 定义之后调用：导入成功后要复用它跳转新会话。
-  const { importSession, deleteSession, renameSession } = useSessionMutations({
+  const { importSession, deleteSession, renameSession, cleanupEmptySessions, cleaningEmpty } = useSessionMutations({
     selectSession,
     fetchHistory,
     retryController,
     analysisController,
     chatControllerRef,
+    onNotice: setLiveMessage,
   });
 
   // 实时耗时：running 时持续刷新 elapsed = now - startedAtRef（提取至 useTimer）。
@@ -506,9 +587,10 @@ function App() {
           toggleTheme();
           break;
         case "open-settings":
-          setKeyOpen(true);
+          openSettings();
           break;
         case "open-schedules":
+          setSidebarOpen(false);
           setSchedulesOpen(true);
           break;
         case "toggle-language":
@@ -524,6 +606,9 @@ function App() {
         case "tab-artifacts":
           setActiveTab("artifacts");
           break;
+        case "tab-audit":
+          setActiveTab("audit");
+          break;
         case "tab-comments":
           setActiveTab("comments");
           break;
@@ -536,32 +621,38 @@ function App() {
       setCommandOpen(false);
       setCommandQuery("");
     },
-    [toggleTheme, locale, setSchedulesOpen, setLocale],
+    [toggleTheme, locale, openSettings, setSchedulesOpen, setLocale],
   );
 
-  // 消息编辑重发：截断 index 之后的所有 followUps，把新文本作为新追问重发。
-  // 参考 ChatGPT/Claude 的"编辑并重新发送"交互——保留历史上下文的同时重置分支。
+  // 消息编辑重发：截断 index 之后的所有 followUps，并立即以新文本提交追问。
+  // 参考 ChatGPT/Claude 的"编辑并重新发送"交互——保留历史上下文的同时重置分支并重发。
   const handleEditFollowUp = useCallback(
     (index: number, newContent: string) => {
+      const trimmed = newContent.trim();
+      if (!trimmed) return;
       setFollowUps((prev) => prev.slice(0, index));
-      setFollowUpInput(newContent);
-      // 让输入框立即获得焦点，用户可直接 Cmd+Enter 发送
-      window.setTimeout(() => followUpInputRef.current?.focus(), 0);
+      setFollowUpInput("");
+      void startFollowUp(trimmed);
     },
-    [],
+    [setFollowUps, setFollowUpInput, startFollowUp],
   );
 
   // useCallback：downloadArtifact 作为 props 传给 React.memo(ArtifactCenter)。
   // 若每次渲染都创建新函数，memo 比较失败，ArtifactCenter 仍然每次重渲染。
   // useCallback 让函数身份稳定，memo 才能真正跳过无关重渲染。
   // openArtifactPreview / closeArtifactPreview 已提取至 useArtifactPreview。
-  // 键盘快捷键：Esc 关闭预览 + 全局 Cmd+K/Cmd+B/Cmd+./?/T/1-3（提取至 useShortcuts）。
-  // closeArtifactPreview / stopAnalysis / stopFollowUp 由 useArtifactPreview /
-  // useAnalysisRunner / useChatRunner 返回（hook 在上方已调用），此处可直接引用。
+  // 键盘快捷键：Esc 关闭预览/弹层 + 全局 Cmd+K/Cmd+B/Cmd+./?/T/1-5（提取至 useShortcuts）。
   useShortcuts({
     previewItem,
     keyOpen,
     closeArtifactPreview,
+    commandOpen,
+    helpOpen,
+    schedulesOpen,
+    previewFullscreen: artifactPreview.previewFullscreen,
+    setPreviewFullscreen: artifactPreview.setPreviewFullscreen,
+    setSchedulesOpen,
+    setCommandQuery,
     running,
     chatRunning,
     stopAnalysis,
@@ -1051,6 +1142,7 @@ function App() {
   const currentReportText = result?.response ?? session?.last_result?.response;
   const auditReportText =
     auditReport && auditReport === currentReportText ? auditReport : currentReportText;
+  const sessionDisplayTitle = session ? (session.title || session.filename) : "";
 
   if (!authReady) {
     return (
@@ -1062,10 +1154,9 @@ function App() {
   if (authRequired && !authenticated) {
     return (
       <AccessGate
-        onAuthenticated={() => {
-          setAuthenticated(true);
-          window.location.reload();
-        }}
+        onAuthenticated={() => void handleAuthenticated()}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
     );
   }
@@ -1095,6 +1186,15 @@ function App() {
             <GradientText speed={8}>数据台</GradientText>
           </strong>
           <span>DATA DESK</span>
+          <button
+            type="button"
+            className="sidebar-close"
+            onClick={() => setSidebarOpen(false)}
+            aria-label={t("shell.collapseSidebar")}
+            title={t("shell.collapseSidebar")}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
         </div>
 
         {/* ReactBits ClickSpark：点击时白色火花迸发，强化"新建"这一主操作的确认感；
@@ -1134,7 +1234,7 @@ function App() {
               >
                 <FileSpreadsheet size={17} />
                 <span>
-                  <strong>{session.filename}</strong>
+                  <strong title={sessionDisplayTitle}>{sessionDisplayTitle}</strong>
                   <small>
                     {rows.toLocaleString()} {t("shell.rowUnit")} · {columns} {t("shell.columnUnit")}
                   </small>
@@ -1205,6 +1305,8 @@ function App() {
           onImportSession={importSession}
           onDeleteSession={deleteSession}
           onRenameSession={renameSession}
+          onCleanupEmpty={cleanupEmptySessions}
+          cleaningEmpty={cleaningEmpty}
         />
 
         <div className="sidebar-spacer" />
@@ -1214,7 +1316,10 @@ function App() {
         <button
           type="button"
           className="model-line schedule-entry"
-          onClick={() => setSchedulesOpen(true)}
+          onClick={() => {
+            setSidebarOpen(false);
+            setSchedulesOpen(true);
+          }}
         >
           <span>
             <CalendarClock size={15} aria-hidden="true" />
@@ -1225,7 +1330,11 @@ function App() {
           </span>
           <ChevronRight size={15} aria-hidden="true" />
         </button>
-        <SettingsPanel />
+        <SettingsPanel
+          authEnabled={authRequired && authenticated}
+          authRole={authRole}
+          onLogout={() => void handleLogout()}
+        />
 
         <div className="sidebar-foot" title={settings?.langsmith_project || undefined}>
           <span>
@@ -1280,7 +1389,7 @@ function App() {
           <div className="breadcrumb">
             <span>{t("shell.workspace")}</span>
             <ChevronRight size={13} />
-            <strong>{session?.filename || t("shell.untitled")}</strong>
+            <strong>{sessionDisplayTitle || t("shell.untitled")}</strong>
           </div>
           <div className="topbar-actions">
             <div className="api-status">
@@ -1459,7 +1568,7 @@ function App() {
             <section className="dataset-header">
               <div>
                 <span className="section-kicker">{t("shell.currentDataset")}</span>
-                <h1>{session.filename}</h1>
+                <h1>{sessionDisplayTitle}</h1>
                 {profile?.load_warnings && profile.load_warnings.length > 0 && (
                   <p className="dataset-warning">
                     <AlertTriangle size={13} />
@@ -1537,12 +1646,10 @@ function App() {
                 onRunPlanReview={() => startAnalysis(task, null, true)}
                 onStop={stopAnalysis}
                 onFocusPlan={focusPlanPanel}
+                onOpenSettings={openSettings}
                 taskInputRef={taskInput}
               />
               <MetricsEditor sessionId={session.id} />
-              {!settings?.configured && (
-                <p className="composer-note">{t("shell.apiKeyNote")}</p>
-              )}
             </>}
 
             <WorkspaceTabs
@@ -1551,28 +1658,33 @@ function App() {
               onSelectTab={setActiveTab}
             />
 
-            <section
-              ref={auditPanelRef}
-              id="tabpanel-audit"
-              role="tabpanel"
-              aria-labelledby="tab-audit"
-              tabIndex={0}
-              hidden={activeTab !== "audit"}
-            >
-              <SalesAudit
-                key={session.id}
-                sessionId={session.id}
-                filename={session.filename}
-                initialDemo={auditDemoSession.current === session.id}
-                report={running && session.id === runningSessionIdRef.current ? undefined : auditReportText}
-                onPrepareDraft={settings?.configured && !running && !awaitingApproval ? () => {
-                  setTask(SALES_BRIEF_TASK);
-                  setActiveTab("analysis");
-                } : undefined}
-                onReloadSession={(id) => void reloadAuditSession(id)}
-                onExitSession={() => handleSessionLost("已返回工作台，请重新上传数据。")}
-              />
-            </section>
+            {activeTab === "audit" && (
+              <section
+                ref={auditPanelRef}
+                className="tab-content-enter"
+                key="tab-audit"
+                id="tabpanel-audit"
+                role="tabpanel"
+                aria-labelledby="tab-audit"
+                tabIndex={0}
+              >
+                <Suspense fallback={<LazyFallback />}>
+                  <SalesAudit
+                    key={session.id}
+                    sessionId={session.id}
+                    filename={session.filename}
+                    initialDemo={auditDemoSession.current === session.id}
+                    report={running && session.id === runningSessionIdRef.current ? undefined : auditReportText}
+                    onPrepareDraft={settings?.configured && !running && !awaitingApproval ? () => {
+                      setTask(SALES_BRIEF_TASK);
+                      setActiveTab("analysis");
+                    } : undefined}
+                    onReloadSession={(id) => void reloadAuditSession(id)}
+                    onExitSession={() => handleSessionLost("已返回工作台，请重新上传数据。")}
+                  />
+                </Suspense>
+              </section>
+            )}
 
             {activeTab === "analysis" && (
               <div
@@ -1584,13 +1696,15 @@ function App() {
                 tabIndex={0}
               >
                 {session?.demo?.insights && (
-                  <DemoBrief
-                    key={session.id}
-                    sessionId={session.id}
-                    insights={session.demo.insights}
-                    rows={session.preview}
-                    principals={session.demo.principals}
-                  />
+                  <Suspense fallback={<LazyFallback />}>
+                    <DemoBrief
+                      key={session.id}
+                      sessionId={session.id}
+                      insights={session.demo.insights}
+                      rows={session.preview}
+                      principals={session.demo.principals}
+                    />
+                  </Suspense>
                 )}
                 <section className="analysis-column">
                   {result ? (
@@ -1611,20 +1725,22 @@ function App() {
                           onAuditReport={sendReportToAudit}
                         />
                       </Suspense>
-                      <ConversationThread
-                        messages={followUps}
-                        input={followUpInput}
-                        onInputChange={setFollowUpInput}
-                        onSubmit={startFollowUp}
-                        onStop={stopFollowUp}
-                        running={chatRunning}
-                        disabled={running || !settings?.configured}
-                        onPreview={openArtifactPreview}
-                        artifacts={session?.artifacts}
-                        onEditMessage={handleEditFollowUp}
-                        theme={theme}
-                        inputRef={followUpInputRef}
-                      />
+                      <Suspense fallback={<LazyFallback />}>
+                        <ConversationThread
+                          messages={followUps}
+                          input={followUpInput}
+                          onInputChange={setFollowUpInput}
+                          onSubmit={startFollowUp}
+                          onStop={stopFollowUp}
+                          running={chatRunning}
+                          disabled={running || !settings?.configured}
+                          onPreview={openArtifactPreview}
+                          artifacts={session?.artifacts}
+                          onEditMessage={handleEditFollowUp}
+                          theme={theme}
+                          inputRef={followUpInputRef}
+                        />
+                      </Suspense>
                     </>
                   ) : (
                     <Reveal>
@@ -1632,32 +1748,34 @@ function App() {
                     </Reveal>
                   )}
                 </section>
-                <PlanPanel
-                  plan={plan}
-                  planSource={planSource}
-                  replanReason={replanReason}
-                  completed={completed}
-                  running={
-                    running && session?.id === runningSessionIdRef.current
-                  }
-                  currentNodeTitle={currentNodeTitle}
-                  elapsedSeconds={
-                    session?.id === runningSessionIdRef.current
-                      ? elapsedSeconds
-                      : (session?.elapsed_seconds ?? null)
-                  }
-                  toolTrace={
-                    session?.id === runningSessionIdRef.current
-                      ? toolTrace
-                      : session?.kernel?.tool_trace ?? []
-                  }
-                  awaitingApproval={awaitingApproval}
-                  pendingObjective={pendingObjective}
-                  stepProgress={stepProgress}
-                  onApprovePlan={approvePlan}
-                  onCancelApproval={cancelApproval}
-                  onRerunFromStep={rerunFromStep}
-                />
+                <Suspense fallback={<LazyFallback />}>
+                  <PlanPanel
+                    plan={plan}
+                    planSource={planSource}
+                    replanReason={replanReason}
+                    completed={completed}
+                    running={
+                      running && session?.id === runningSessionIdRef.current
+                    }
+                    currentNodeTitle={currentNodeTitle}
+                    elapsedSeconds={
+                      session?.id === runningSessionIdRef.current
+                        ? elapsedSeconds
+                        : (session?.elapsed_seconds ?? null)
+                    }
+                    toolTrace={
+                      session?.id === runningSessionIdRef.current
+                        ? toolTrace
+                        : session?.kernel?.tool_trace ?? []
+                    }
+                    awaitingApproval={awaitingApproval}
+                    pendingObjective={pendingObjective}
+                    stepProgress={stepProgress}
+                    onApprovePlan={approvePlan}
+                    onCancelApproval={cancelApproval}
+                    onRerunFromStep={rerunFromStep}
+                  />
+                </Suspense>
               </div>
             )}
 
@@ -1699,18 +1817,22 @@ function App() {
                   </div>
                   <small>{t("shell.intermediateHidden")}</small>
                 </div>
-                <ArtifactCenter
-                  artifacts={session.artifacts}
-                  onDownload={downloadArtifact}
-                  onPreview={openArtifactPreview}
-                  onBatchDownload={batchDownload}
-                  candidateDatasets={session.candidate_datasets}
-                  onAdoptDataset={(name) => void adoptCandidateDataset(name)}
-                  onDiscardDataset={(name) => void discardCandidateDataset(name)}
-                  adoptBusy={adoptBusy}
-                  onRescan={() => void rescanArtifacts()}
-                  rescanBusy={rescanBusy}
-                />
+                <Suspense fallback={<LazyFallback />}>
+                  <ArtifactCenter
+                    key={session.id}
+                    sessionId={session.id}
+                    artifacts={session.artifacts}
+                    onDownload={downloadArtifact}
+                    onPreview={openArtifactPreview}
+                    onBatchDownload={batchDownload}
+                    candidateDatasets={session.candidate_datasets}
+                    onAdoptDataset={(name) => void adoptCandidateDataset(name)}
+                    onDiscardDataset={(name) => void discardCandidateDataset(name)}
+                    adoptBusy={adoptBusy}
+                    onRescan={() => void rescanArtifacts()}
+                    rescanBusy={rescanBusy}
+                  />
+                </Suspense>
               </section>
             )}
 
@@ -1723,20 +1845,25 @@ function App() {
                 aria-labelledby="tab-comments"
                 tabIndex={0}
               >
-                <CommentsPanel key={session.id} sessionId={session.id} />
+                <Suspense fallback={<LazyFallback />}>
+                  <CommentsPanel key={session.id} sessionId={session.id} />
+                </Suspense>
               </section>
             )}
           </>
         )}
       </main>
-      {/* 产物预览模态：图表预览/对比/全屏/PNG/内联编辑，已提取至 PreviewModal；
-          previewItem 为空时组件内部直接返回 null */}
-      <PreviewModal
-        preview={artifactPreview}
-        theme={theme}
-        setTheme={setTheme}
-        onDownload={downloadArtifact}
-      />
+      {/* 产物预览模态：仅在打开预览项时懒加载并挂载，避免占用首屏包体 */}
+      {previewItem && (
+        <Suspense fallback={<LazyFallback />}>
+          <PreviewModal
+            preview={artifactPreview}
+            theme={theme}
+            setTheme={setTheme}
+            onDownload={downloadArtifact}
+          />
+        </Suspense>
+      )}
       {commandOpen && (
         <Suspense fallback={<LazyFallback />}>
           <CommandPalette
@@ -1759,7 +1886,9 @@ function App() {
         </Suspense>
       )}
       {schedulesOpen && (
-        <SchedulePanel onClose={() => setSchedulesOpen(false)} />
+        <Suspense fallback={<LazyFallback />}>
+          <SchedulePanel onClose={() => setSchedulesOpen(false)} />
+        </Suspense>
       )}
       {helpOpen && (
         <Suspense fallback={<LazyFallback />}>

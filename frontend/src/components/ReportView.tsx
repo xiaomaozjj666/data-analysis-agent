@@ -15,11 +15,12 @@ import {
   RotateCcw,
   ShieldCheck,
 } from "lucide-react";
-import { API_URL, REMARK_PLUGINS } from "../constants";
+import { API_URL } from "../constants";
 import { useErrorStore } from "../store/useErrorStore";
 import { describeApiError, requestHeaders } from "../utils/api";
 import { splitReportAppendix } from "../utils/reportAppendix";
-import { markdownComponents, ReasoningBlock, UsageChip } from "./ReportParts";
+import { copyText } from "./clipboard";
+import { markdownComponents, ReasoningBlock, REMARK_PLUGINS, UsageChip } from "./ReportParts";
 import ShinyText from "./rb/ShinyText";
 import GradientText from "./rb/GradientText";
 import type { AnalysisResult, Artifact, TokenUsage } from "../types";
@@ -347,8 +348,11 @@ const ReportView = React.memo(function ReportView({
   // 用 loading 态防重复点击并给用户反馈。
   const [dashboardBusy, setDashboardBusy] = useState(false);
   const [provenanceBusy, setProvenanceBusy] = useState(false);
+  const [officeBusy, setOfficeBusy] = useState<"docx" | "pptx" | "pdf" | null>(null);
   const exportWrapRef = useRef<HTMLDivElement>(null);
   const reportBodyRef = useRef<HTMLDivElement>(null);
+  // 流式自动滚动跟随：用户手动上滑阅读前文时暂停强制滚底，回到底部附近或新流开始时恢复。
+  const stickToBottomRef = useRef(true);
   // useDeferredValue: 流式追加时 ReactMarkdown 重解析整个 AST 会卡顿，
   // defer 让高优先级更新（输入框交互）先走，Markdown 渲染延后。
   const deferredResponse = useDeferredValue(result.response || "");
@@ -381,9 +385,19 @@ const ReportView = React.memo(function ReportView({
   const [headings, setHeadings] = useState<HeadingItem[]>([]);
   const [activeId, setActiveId] = useState<string>("");
 
-  // 流式时自动滚动到底部，让用户看到最新生成的文字
+  const handleReportScroll = useCallback(() => {
+    const el = reportBodyRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  }, []);
+
   useEffect(() => {
-    if (streaming && reportBodyRef.current) {
+    if (streaming) stickToBottomRef.current = true;
+  }, [streaming]);
+
+  // 流式时自动滚动到底部（尊重用户上滑查看前文的意图）
+  useEffect(() => {
+    if (streaming && stickToBottomRef.current && reportBodyRef.current) {
       reportBodyRef.current.scrollTop = reportBodyRef.current.scrollHeight;
     }
   }, [deferredResponse, streaming]);
@@ -451,20 +465,30 @@ const ReportView = React.memo(function ReportView({
     [expanded]
   );
 
-  // 导出下拉：点击菜单容器外部即收起（mousedown + closest 判定）
+  // 导出下拉：点击菜单容器外部或按 Escape 即收起
   useEffect(() => {
     if (!exportOpen) return;
     const onDown = (e: MouseEvent) => {
       if (!exportWrapRef.current) return;
       if (!exportWrapRef.current.contains(e.target as Node)) setExportOpen(false);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setExportOpen(false);
+      }
+    };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [exportOpen]);
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(result.response || "");
+      await copyText(result.response || "");
       setCopyState("copied");
       window.setTimeout(() => setCopyState("idle"), 1800);
     } catch {
@@ -593,7 +617,8 @@ const ReportView = React.memo(function ReportView({
   }, [sessionId, provenanceBusy]);
 
   const exportOffice = useCallback(async (kind: "docx" | "pptx" | "pdf") => {
-    if (!sessionId) return;
+    if (!sessionId || officeBusy) return;
+    setOfficeBusy(kind);
     try {
       const response = await fetch(`${API_URL}/api/sessions/${sessionId}/report.${kind}`, {
         headers: requestHeaders(),
@@ -618,8 +643,10 @@ const ReportView = React.memo(function ReportView({
       setExportOpen(false);
     } catch (err) {
       useErrorStore.getState().setError(`导出失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally {
+      setOfficeBusy(null);
     }
-  }, [sessionId]);
+  }, [sessionId, officeBusy]);
 
   // 打印 / PDF：新窗口写入自包含 HTML，触发 window.print()，由浏览器另存 PDF
   const printReport = useCallback(() => {
@@ -676,8 +703,6 @@ const ReportView = React.memo(function ReportView({
             <button
               type="button"
               className="primary report-audit"
-              // 复用全局主按钮的实心品牌色，仅把尺寸压到报告操作区的高度
-              style={{ height: 30, padding: "0 12px", fontSize: "var(--text-xs)" }}
               onClick={() => onAuditReport(result.response || "")}
               disabled={!result.response}
               title="把这份分析报告送入简报核验，先核验再对外引用"
@@ -735,14 +760,35 @@ const ReportView = React.memo(function ReportView({
                 </button>
                 {sessionId && (
                   <>
-                    <button type="button" role="menuitem" className="export-item" onClick={() => void exportOffice("docx")}>
-                      <FileText size={13} />Word (.docx)
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="export-item"
+                      disabled={officeBusy !== null}
+                      onClick={() => void exportOffice("docx")}
+                    >
+                      {officeBusy === "docx" ? <LoaderCircle size={13} className="spin" /> : <FileText size={13} />}
+                      {officeBusy === "docx" ? "导出中…" : "Word (.docx)"}
                     </button>
-                    <button type="button" role="menuitem" className="export-item" onClick={() => void exportOffice("pptx")}>
-                      <FileSpreadsheet size={13} />PPT (.pptx)
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="export-item"
+                      disabled={officeBusy !== null}
+                      onClick={() => void exportOffice("pptx")}
+                    >
+                      {officeBusy === "pptx" ? <LoaderCircle size={13} className="spin" /> : <FileSpreadsheet size={13} />}
+                      {officeBusy === "pptx" ? "导出中…" : "PPT (.pptx)"}
                     </button>
-                    <button type="button" role="menuitem" className="export-item" onClick={() => void exportOffice("pdf")}>
-                      <FileText size={13} />PDF (.pdf)
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="export-item"
+                      disabled={officeBusy !== null}
+                      onClick={() => void exportOffice("pdf")}
+                    >
+                      {officeBusy === "pdf" ? <LoaderCircle size={13} className="spin" /> : <FileText size={13} />}
+                      {officeBusy === "pdf" ? "导出中…" : "PDF (.pdf)"}
                     </button>
                   </>
                 )}
@@ -776,7 +822,7 @@ const ReportView = React.memo(function ReportView({
                     ) : (
                       <ShieldCheck size={13} />
                     )}
-                    {provenanceBusy ? "导出处…" : "分析溯源 (.json)"}
+                    {provenanceBusy ? "导出中…" : "分析溯源 (.json)"}
                   </button>
                 )}
               </div>
@@ -803,7 +849,11 @@ const ReportView = React.memo(function ReportView({
             </ul>
           </nav>
         )}
-        <div className={`report-body ${expanded ? "is-expanded" : ""} ${streaming ? "is-streaming" : ""}`} ref={reportBodyRef}>
+        <div
+          className={`report-body ${expanded ? "is-expanded" : ""} ${streaming ? "is-streaming" : ""}`}
+          ref={reportBodyRef}
+          onScroll={handleReportScroll}
+        >
           {streaming && !deferredResponse ? (
             <div className="report-placeholder"><LoaderCircle size={14} className="spin" />正在生成报告…</div>
           ) : (

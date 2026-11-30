@@ -111,10 +111,10 @@
   color: var(--fg-default);
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
-.plan-list.editable .step-edit-field input:focus {
+.plan-list.editable .step-edit-field input:focus-visible {
   outline: none;
   border-color: var(--accent-fg);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 .plan-list.editable .step-edit-controls {
   display: flex;

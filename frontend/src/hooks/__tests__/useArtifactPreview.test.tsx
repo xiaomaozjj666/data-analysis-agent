@@ -526,7 +526,7 @@ describe("useArtifactPreview PNG 导出", () => {
     iframe.parentElement?.remove();
   });
 
-  it("5 秒未收到回传时解除 loading，避免按钮永久禁用", () => {
+  it("5 秒未收到回传时解除 loading 并提示超时错误", () => {
     vi.useFakeTimers();
     const iframe = mountIframe();
     act(() => {
@@ -542,6 +542,7 @@ describe("useArtifactPreview PNG 导出", () => {
       vi.advanceTimersByTime(5000);
     });
     expect(result.current.pngDownloading).toBe(false);
+    expect(useErrorStore.getState().error).toContain("PNG 导出超时");
     iframe.parentElement?.remove();
   });
 });
@@ -571,7 +572,9 @@ describe("useArtifactPreview 图表内联编辑", () => {
     const putCall = fetchMock.mock.calls.find(
       (call) => (call[1] as RequestInit | undefined)?.method === "PUT",
     ) as unknown as [string, RequestInit];
-    expect(putCall[0]).toBe(`${API_URL}/api/sessions/s1/artifacts/趋势图.html/edit`);
+    expect(putCall[0]).toBe(
+      `${API_URL}/api/sessions/s1/artifacts/${encodeURIComponent("趋势图.html")}/edit`,
+    );
     // 用户没动色块：请求不携带 color，避免把分组配色刷成品牌单色
     expect(JSON.parse(String(putCall[1].body))).toEqual({ title: "改后的标题" });
 
@@ -610,7 +613,7 @@ describe("useArtifactPreview 图表内联编辑", () => {
     expect(JSON.parse(String(putCall[1].body))).toEqual({ title: "新标题", color: "#AA0000" });
   });
 
-  it("服务端拒绝编辑时提示错误并复位保存态", async () => {
+  it("服务端拒绝编辑时透传 422/500 detail 并复位保存态", async () => {
     const original = chart();
     useSessionStore.setState({ session: sessionWith([original]) });
     act(() => {
@@ -618,7 +621,13 @@ describe("useArtifactPreview 图表内联编辑", () => {
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => htmlResponse({ ok: false, status: 500, text: "boom" })),
+      vi.fn(async () =>
+        htmlResponse({
+          ok: false,
+          status: 422,
+          text: JSON.stringify({ detail: "颜色必须是 6 位十六进制值" }),
+        }),
+      ),
     );
 
     const { result } = renderHook(() => useArtifactPreview());
@@ -626,7 +635,7 @@ describe("useArtifactPreview 图表内联编辑", () => {
       await result.current.editChart();
     });
 
-    expect(useErrorStore.getState().error).toBe("图表编辑失败：图表编辑失败");
+    expect(useErrorStore.getState().error).toBe("图表编辑失败：颜色必须是 6 位十六进制值");
     expect(result.current.chartEditSaving).toBe(false);
   });
 

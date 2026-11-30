@@ -356,3 +356,54 @@ describe("useSessionMutations 重命名会话", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("useSessionMutations 清理空会话", () => {
+  it("提交当前会话为保护白名单、刷新历史并播报结果", async () => {
+    useSessionStore.setState({ session: makeSession({ id: "keep-me" }) });
+    const fetchMock = vi.fn(async () =>
+      fakeResponse({ jsonBody: { moved: 3, trash_dir: "/runs/_trash/b1", failed: [] } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const selectSession = vi.fn(async () => {});
+    const fetchHistory = vi.fn(async () => {});
+    const onNotice = vi.fn();
+    const controllers = makeControllers();
+    const { result } = renderHook(() =>
+      useSessionMutations({ selectSession, fetchHistory, onNotice, ...controllers }),
+    );
+
+    await act(async () => {
+      await result.current.cleanupEmptySessions();
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${API_URL}/api/sessions/cleanup-empty`);
+    expect(JSON.parse(String(init.body))).toEqual({
+      dry_run: false,
+      confirm: true,
+      keep_session_ids: ["keep-me"],
+    });
+    expect(fetchHistory).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenCalledWith("已清理 3 个空会话（已移入回收站）。");
+    expect(result.current.cleaningEmpty).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("清理接口报错时展示错误信息并复位状态", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        fakeResponse({ ok: false, status: 500, jsonBody: { detail: "磁盘只读" } }),
+      ),
+    );
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.cleanupEmptySessions();
+    });
+
+    expect(useErrorStore.getState().error).toBe("清理空会话失败：磁盘只读");
+    expect(result.current.cleaningEmpty).toBe(false);
+    vi.unstubAllGlobals();
+  });
+});

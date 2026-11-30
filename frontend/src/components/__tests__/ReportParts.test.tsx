@@ -1,9 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
+import ReactMarkdown from "react-markdown";
 import { describe, expect, it, vi } from "vitest";
 
-import { markdownComponents, ReasoningBlock, UsageChip } from "../ReportParts";
+import { markdownComponents, ReasoningBlock, REMARK_PLUGINS, UsageChip } from "../ReportParts";
 
 type ComponentFn = (props: Record<string, unknown>) => ReactNode;
 
@@ -97,27 +98,62 @@ describe("markdownComponents", () => {
     expect(container.querySelector("img")).toHaveAttribute("src", "https://example.com/a.png");
   });
 
-  it("行内代码与代码块分别渲染", () => {
+  it("行内代码与代码块分别渲染（兼容 react-markdown@10 无 inline 属性）", () => {
     const components = markdownComponents([], vi.fn(), "dark");
-    const inline = components.code as unknown as ComponentFn;
-    const { container } = render(<>{inline({ inline: true, children: "x = 1" })}</>);
+    const codeFn = components.code as unknown as ComponentFn;
+    const { container } = render(<>{codeFn({ inline: true, children: "x = 1" })}</>);
     expect(container.querySelector("code.inline-code")).toBeTruthy();
+    expect(container.querySelector(".code-block")).toBeNull();
+
+    // react-markdown@10 不再传 inline 属性，裸单行 code 必须作为行内代码渲染
+    const bareInline = render(<>{codeFn({ children: "sales" })}</>);
+    expect(bareInline.container.querySelector("code.inline-code")).toHaveTextContent("sales");
+    expect(bareInline.container.querySelector(".code-block")).toBeNull();
 
     const block = render(
-      <>{inline({ className: "language-sql", children: "SELECT 1\n" })}</>,
+      <>{codeFn({ className: "language-sql", children: "SELECT 1\n" })}</>,
     );
     expect(block.container.querySelector(".code-block")).toBeTruthy();
     expect(block.container.querySelector(".code-block-lang")).toHaveTextContent("sql");
-
-    const plain = components.code as unknown as ComponentFn;
-    const noLang = render(<>{plain({ children: "plain" })}</>);
-    expect(noLang.container.querySelector(".code-block-lang")).toHaveTextContent("text");
   });
 
-  it("pre 直接透传子节点", () => {
+  it("ReactMarkdown 端到端渲染：行内反引号用 inline-code，围栏代码块用 CodeBlock", () => {
+    const md = [
+      "指标 `sales` 与 `p<0.05` 位于段落行内。",
+      "",
+      "```sql",
+      "SELECT SUM(sales) FROM orders;",
+      "```",
+      "",
+      "```",
+      "plain block without lang",
+      "```",
+    ].join("\n");
+    const { container } = render(
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        components={markdownComponents([], vi.fn(), "dark")}
+      >
+        {md}
+      </ReactMarkdown>,
+    );
+    const inlineCodes = Array.from(container.querySelectorAll("p code.inline-code"));
+    expect(inlineCodes.map((el) => el.textContent)).toEqual(["sales", "p<0.05"]);
+    expect(container.querySelector("p .code-block")).toBeNull();
+
+    const langs = Array.from(container.querySelectorAll(".code-block-lang")).map(
+      (el) => el.textContent,
+    );
+    expect(langs).toEqual(["sql", "text"]);
+  });
+
+  it("pre 透传非 code 子节点，对 code 子节点渲染 CodeBlock", () => {
     const components = markdownComponents([], vi.fn(), "light");
     const pre = components.pre as unknown as ComponentFn;
     const { container } = render(<pre>{pre({ children: <span>inner</span> })}</pre>);
     expect(container.querySelector("span")).toHaveTextContent("inner");
+
+    const fromCode = render(<>{pre({ children: <code>plain</code> })}</>);
+    expect(fromCode.container.querySelector(".code-block-lang")).toHaveTextContent("text");
   });
 });

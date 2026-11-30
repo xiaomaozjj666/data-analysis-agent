@@ -128,6 +128,29 @@ describe("AccessGate 访问门禁", () => {
     );
     expect(onAuthenticated).toHaveBeenCalledTimes(1);
   });
+
+  it("具备 label、autocomplete、密码显隐切换与亮暗主题切换", () => {
+    const onToggleTheme = vi.fn();
+    render(
+      <AccessGate
+        onAuthenticated={vi.fn()}
+        theme="light"
+        onToggleTheme={onToggleTheme}
+      />,
+    );
+    const input = screen.getByLabelText("访问令牌") as HTMLInputElement;
+    expect(input).toHaveAttribute("type", "password");
+    expect(input).toHaveAttribute("autocomplete", "current-password");
+
+    const togglePwd = screen.getByRole("button", { name: "显示访问令牌" });
+    fireEvent.click(togglePwd);
+    expect(input).toHaveAttribute("type", "text");
+    expect(screen.getByRole("button", { name: "隐藏访问令牌" })).toHaveAttribute("aria-pressed", "true");
+
+    const toggleTheme = screen.getByRole("button", { name: "切换到暗色主题" });
+    fireEvent.click(toggleTheme);
+    expect(onToggleTheme).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Metric 指标展示", () => {

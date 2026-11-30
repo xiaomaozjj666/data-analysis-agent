@@ -1,35 +1,86 @@
 /* ---------- 历史会话面板 ---------- */
-.history-section { position: relative; }
-.history-toggle { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--fg-default); text-align: left; }
+/* 展开时占满侧栏剩余弹性空间并在 .history-scroll 内独立滚动，
+   确保底部 定时任务 / 模型设置 / 退出登录 始终固定在可视区底部，不被 11+ 条会话顶出视口。 */
+.history-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-height: 0;
+}
+.history-section.is-expanded {
+  flex: 1 1 0;
+  min-height: 140px;
+  overflow: hidden;
+}
+.history-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+@media (max-height: 640px) {
+  .history-section.is-expanded {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+  .history-scroll {
+    max-height: 200px;
+  }
+}
+.history-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+.history-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-default);
+  text-align: left;
+}
 .history-toggle:hover { background: var(--control-hover); }
 .history-toggle svg:first-child { color: var(--fg-subtle); flex: 0 0 auto; }
-.history-toggle .sidebar-label { margin: 0; flex: 1; }
-.history-toggle .history-total { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 17px; padding: 0 6px; margin-right: 4px; border-radius: var(--radius-full); background: var(--neutral-muted); color: var(--fg-muted); font-size: 10px; font-style: normal; font-weight: 600; }
+.history-toggle .sidebar-label { margin: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-toggle .history-total { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 17px; padding: 0 6px; border-radius: var(--radius-full); background: var(--neutral-muted); color: var(--fg-muted); font-size: 10px; font-style: normal; font-weight: 600; flex: 0 0 auto; }
 .history-toggle svg:last-child { color: var(--fg-subtle); flex: 0 0 auto; transition: transform var(--duration) var(--ease-out); }
-.history-refresh { position: absolute; top: 4px; right: 8px; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-muted); font-size: 10px; font-weight: 600; }
-.history-refresh:hover:not(:disabled) { background: var(--control-hover); color: var(--fg-default); }
-
-/* Batch 4：导入会话按钮 —— 紧贴刷新按钮左侧 */
-.history-import {
-  position: absolute;
-  top: 4px;
-  right: 56px;
+.history-header-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.history-refresh,
+.history-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-muted);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.history-import:hover { background: var(--control-hover); color: var(--fg-default); }
-.history-import svg { flex-shrink: 0; }
+.history-refresh:hover:not(:disabled),
+.history-import:hover:not(:disabled) { background: var(--control-hover); color: var(--fg-default); }
+.history-import svg,
+.history-refresh svg { flex-shrink: 0; }
 
 /* 操作按钮组：导出 + 删除并排显示在列表项右侧，hover 列表项时淡入。
    两个按钮紧凑排列在 .history-actions 容器中，容器右侧留出 padding
@@ -46,8 +97,12 @@
   transition: opacity var(--duration-fast) var(--ease-out);
   z-index: 1;
 }
-.history-list li:hover .history-actions { opacity: 1; }
+.history-list li:hover .history-actions,
+.history-list li:focus-within .history-actions,
 .history-list li.is-active .history-actions { opacity: 1; }
+@media (hover: none) {
+  .history-actions { opacity: 1; }
+}
 .history-action-btn {
   display: inline-flex;
   align-items: center;
@@ -225,6 +280,7 @@
 .history-status-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
 .history-status-dot.is-done { background: var(--success-fg); }
 .history-status-dot.is-running { background: var(--accent-fg); animation: status-pulse 1.4s ease-in-out infinite; }
+.history-status-dot.is-awaiting { background: var(--attention-fg); animation: status-pulse 1.4s ease-in-out infinite; }
 .history-status-dot.is-cancelling { background: var(--attention-fg); animation: status-pulse 1.4s ease-in-out infinite; }
 .history-status-dot.is-cancelled { background: #9ba2ab; }
 .history-status-dot.is-failed { background: var(--danger-fg); }
@@ -264,7 +320,7 @@
   color: var(--fg-default);
   font-size: var(--text-sm);
 }
-.history-search-input:focus { border-color: var(--accent-fg); }
+.history-search-input:focus-visible { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
 .history-search-wrap { position: relative; }
 .history-search-wrap svg {
   position: absolute;
@@ -281,31 +337,60 @@
   font-size: var(--text-sm);
 }
 
-/* ---------- 高级筛选行：状态 chip + 排序 chip ---------- */
+/* ---------- 高级筛选行：状态 chip 一行整齐排布 + 排序/清理子行 ---------- */
 .history-filter-row {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-direction: column;
+  gap: 6px;
   padding: 0 8px;
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   animation: history-expand 0.25s var(--ease-out) both;
 }
 .history-filter-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.history-filter-chips::-webkit-scrollbar { display: none; }
+.history-toolbar-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 .history-sort-chips {
-  display: flex;
+  display: inline-flex;
   gap: 4px;
   flex: 0 0 auto;
 }
+.history-cleanup-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-muted);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+.history-cleanup-btn:hover:not(:disabled) {
+  background: var(--danger-subtle);
+  color: var(--danger-fg);
+  border-color: var(--danger-border);
+}
 .history-chip {
-  height: 20px;
-  padding: 0 8px;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 7px;
   border: 1px solid var(--border-muted);
   border-radius: var(--radius-full);
   background: transparent;
@@ -345,10 +430,10 @@
 .history-section > .history-filter-row,
 .history-section > .history-refresh,
 .history-section > .history-import,
-.history-section > .history-group,
-.history-section > .history-empty,
-.history-section > .history-skeleton,
-.history-section > .history-search-empty {
+.history-scroll > .history-group,
+.history-scroll > .history-empty,
+.history-scroll > .history-skeleton,
+.history-scroll > .history-search-empty {
   animation: history-expand 0.25s var(--ease-out) both;
 }
 @keyframes history-expand {
@@ -365,8 +450,8 @@
   .history-section > .history-filter-row,
   .history-section > .history-refresh,
   .history-section > .history-import,
-  .history-section > .history-group,
-  .history-section > .history-empty {
+  .history-scroll > .history-group,
+  .history-scroll > .history-empty {
     animation: none !important;
   }
 }

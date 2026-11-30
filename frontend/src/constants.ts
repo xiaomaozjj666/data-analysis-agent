@@ -1,4 +1,3 @@
-import remarkGfm from "remark-gfm";
 import {
   Activity,
   BarChart3,
@@ -54,7 +53,7 @@ const HELP_SHORTCUTS: ShortcutGroup[] = [
       { keys: ["⌘", "Enter"], desc: "生成计划；审阅时批准执行 / 发送追问" },
       { keys: ["⌘", "."], desc: "停止正在运行的分析" },
       { keys: ["T"], desc: "切换亮色 / 暗色主题" },
-      { keys: ["1", "2", "3"], desc: "切换 分析 / 数据 / 产物 三个 Tab" },
+      { keys: ["1", "2", "3", "4", "5"], desc: "切换 分析 / 数据 / 产物 / 简报核验 / 评论 五个 Tab" },
     ],
   },
 ];
@@ -72,16 +71,18 @@ function createCommandActions(t: Translate): CommandAction[] {
     { id: "tab-analysis", icon: BarChart3, title: t("cmd.tabAnalysis"), subtitle: t("cmd.tabAnalysisSub"), section: "导航" },
     { id: "tab-data", icon: Table2, title: t("cmd.tabData"), subtitle: t("cmd.tabDataSub"), section: "导航" },
     { id: "tab-artifacts", icon: FileSpreadsheet, title: t("cmd.tabArtifacts"), subtitle: t("cmd.tabArtifactsSub"), section: "导航" },
+    { id: "tab-audit", icon: FileCheck2, title: t("cmd.tabAudit"), subtitle: t("cmd.tabAuditSub"), section: "导航" },
     { id: "tab-comments", icon: MessageSquare, title: t("cmd.tabComments"), subtitle: t("cmd.tabCommentsSub"), section: "导航" },
     { id: "show-help", icon: Keyboard, title: t("cmd.showHelp"), subtitle: t("cmd.showHelpSub"), section: "帮助" },
   ];
 }
 
-// Module-level constant: remarkPlugins array is recreated on every ReportView
-// render if declared inline, which forces ReactMarkdown to re-process the
-// markdown AST even when the content hasn't changed. Hoisting it to module
-// scope keeps the array identity stable across renders.
-const REMARK_PLUGINS = [remarkGfm];
+// 简报核验预设起草任务：放在 constants.ts 避免 App.tsx 静态导入 SalesAudit（保持 SalesAudit 懒加载）。
+const SALES_BRIEF_TASK = [
+  "为当前 CSV 起草简报。只规划一步计算三项全表指标，直接读取原始数据，不清洗、不采样、不做图、不单独写文件。",
+  "销售额合计为 sales 求和（单位元，精确到分），销量合计为 quantity 求和（单位件），订单数为 order_id 去重计数（单位笔）。",
+  "在最终报告开头添加「## 待核验指标（全表）」这一 Markdown 小节。小节只包含三个独立的指标行，格式为「销售额合计：数字 元」「销量合计：数字 件」「订单数：数字 笔」。数字不带千位分隔符。",
+].join("\n");
 
 // Maximum upload size hint for client-side validation. The server enforces the
 // real limit (max_upload_bytes); this mirror lets us fail fast in the browser
@@ -167,7 +168,7 @@ export {
   ACTIVE_ANALYSIS_STATES,
   HELP_SHORTCUTS,
   createCommandActions,
-  REMARK_PLUGINS,
+  SALES_BRIEF_TASK,
   MAX_UPLOAD_BYTES_CLIENT,
   presets,
   TOOL_LABELS,

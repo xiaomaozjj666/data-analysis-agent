@@ -95,6 +95,10 @@ class _ReadResult:
 
 def _normalize_blank(value: str) -> str:
     """去掉零宽字符与不可见空白，用于近似重复判定（不改原始订单号）。"""
+    # ASCII 可打印快路径：0x20-0x7E 在 NFKC 下恒等，其中仅空格属于空白类；
+    # 5 万行以上 CSV 审计可避免逐字符调用 unicodedata.category。
+    if value.isascii() and value.isprintable():
+        return value.replace(" ", "") if " " in value else value
     return "".join(
         char
         for char in unicodedata.normalize("NFKC", value)

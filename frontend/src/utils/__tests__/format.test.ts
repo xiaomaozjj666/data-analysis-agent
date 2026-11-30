@@ -156,8 +156,8 @@ describe("describeHistoryStatus", () => {
   it("falls back to idle for an unknown status", () => {
     expect(describeHistoryStatus("unknown_status")).toEqual({ dot: "is-idle", label: "未运行" });
   });
-  it("falls back to idle for awaiting_approval (no dedicated case)", () => {
-    expect(describeHistoryStatus("awaiting_approval")).toEqual({ dot: "is-idle", label: "未运行" });
+  it("describes awaiting_approval", () => {
+    expect(describeHistoryStatus("awaiting_approval")).toEqual({ dot: "is-awaiting", label: "待审阅" });
   });
 });
 
@@ -306,5 +306,19 @@ describe("groupSessionsByTime", () => {
     const groups = groupSessionsByTime(sessions);
     expect(groups).toHaveLength(1);
     expect(groups[0].label).toBe("更早");
+  });
+
+  it("reverses time groups when order is earliest (更早 -> 本周 -> 昨天 -> 今天)", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const sessions = [
+      makeSession("earlier", now - 10 * 86400),
+      makeSession("thisWeek", now - 2 * 86400 - 3600),
+      makeSession("yesterday", now - 86400 - 3600),
+      makeSession("today", now - 3600),
+    ];
+    const groups = groupSessionsByTime(sessions, "earliest");
+    expect(groups.map((g) => g.label)).toEqual(["更早", "本周", "昨天", "今天"]);
+    expect(groups[0].items[0].id).toBe("earlier");
+    expect(groups[3].items[0].id).toBe("today");
   });
 });

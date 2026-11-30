@@ -84,6 +84,7 @@ const PlanPanel = React.memo(function PlanPanel({
   useEffect(() => {
     if (!editMode) return;
     const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter" || editedPlan.length === 0) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest(".metrics-editor, .conversation-thread")) return;
@@ -280,21 +281,28 @@ const PlanPanel = React.memo(function PlanPanel({
                   <button
                     type="button"
                     title="上移"
+                    aria-label={`上移步骤 ${index + 1}`}
                     onClick={() => moveStep(index, -1)}
                     disabled={index === 0}
                   >
-                    <ChevronUp size={12} />
+                    <ChevronUp size={12} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     title="下移"
+                    aria-label={`下移步骤 ${index + 1}`}
                     onClick={() => moveStep(index, 1)}
                     disabled={index === editedPlan.length - 1}
                   >
-                    <ChevronDown size={12} />
+                    <ChevronDown size={12} aria-hidden="true" />
                   </button>
-                  <button type="button" title="删除" onClick={() => deleteStep(index)}>
-                    <Trash2 size={12} />
+                  <button
+                    type="button"
+                    title="删除"
+                    aria-label={`删除步骤 ${index + 1}`}
+                    onClick={() => deleteStep(index)}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
                   </button>
                 </div>
               </div>

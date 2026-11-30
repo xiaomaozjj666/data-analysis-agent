@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from "react";
-import { ListChecks, LoaderCircle, Play, Square } from "lucide-react";
+import { KeyRound, ListChecks, LoaderCircle, Play, Square } from "lucide-react";
 import ClickSpark from "./rb/ClickSpark";
 import StarBorder from "./rb/StarBorder";
 import { formatDuration } from "../utils/format";
@@ -23,6 +23,7 @@ interface TaskBoxProps {
   onRunPlanReview: () => void;
   onStop: () => void;
   onFocusPlan?: () => void;
+  onOpenSettings?: () => void;
   taskInputRef: RefObject<HTMLTextAreaElement | null>;
 }
 
@@ -31,7 +32,7 @@ interface TaskBoxProps {
 export default function TaskBox({
   task, running, stopping, awaitingApproval, configured, hasSession,
   currentNodeTitle, elapsedSeconds,
-  onTaskChange, onRun, onRunPlanReview, onStop, onFocusPlan, taskInputRef,
+  onTaskChange, onRun, onRunPlanReview, onStop, onFocusPlan, onOpenSettings, taskInputRef,
 }: TaskBoxProps) {
   // 点击预设时先填入任务文本，下一帧把焦点送回输入框（preset 按钮被
   // 点击后焦点还在按钮上，直接 focus 会被 React 重渲染吞掉）
@@ -66,6 +67,7 @@ export default function TaskBox({
         value={task}
         onChange={(event) => onTaskChange(event.target.value)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
             event.preventDefault();
             if (awaitingApproval) return;
@@ -81,7 +83,7 @@ export default function TaskBox({
           {presets.map(({ title, detail, icon: Icon, task: presetTask }) => (
             <button type="button"
               key={title}
-              title={configured ? detail : "请先在左下角配置 API Key"}
+              title={configured ? detail : "请先配置 API Key"}
               onClick={() => {
                 onTaskChange(presetTask);
                 if (presetFocusTimer.current !== null) window.clearTimeout(presetFocusTimer.current);
@@ -116,6 +118,17 @@ export default function TaskBox({
           )}
         </div>
       </div>
+      {!configured && onOpenSettings && (
+        <div className="task-unconfigured-bar" role="status">
+          <span>
+            <KeyRound size={13} aria-hidden="true" />
+            尚未配置模型 API Key，配置后即可发起分析与追问。
+          </span>
+          <button type="button" className="task-configure-btn" onClick={onOpenSettings}>
+            配置 API Key
+          </button>
+        </div>
+      )}
     </div>
   );
 }

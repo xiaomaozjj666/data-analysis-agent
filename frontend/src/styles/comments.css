@@ -22,7 +22,7 @@
 .comments-panel-error { color: var(--danger-fg, #f87171); font-size: var(--text-xs); }
 .comments-panel input,
 .comments-panel textarea { padding: 8px 10px; color: var(--fg-default); background: var(--canvas-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-sm); font: inherit; }
-.comments-panel input:focus,
-.comments-panel textarea:focus { outline: 2px solid var(--accent-fg); outline-offset: 1px; }
+.comments-panel input:focus-visible,
+.comments-panel textarea:focus-visible { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
 .comments-panel button[type="button"]:not(.comments-panel-delete) { padding: 8px 16px; color: #ffffff; background: var(--accent-solid); border: 0; border-radius: var(--radius-sm); cursor: pointer; }
 .comments-panel button[type="button"]:not(.comments-panel-delete):disabled { opacity: 0.5; cursor: not-allowed; }

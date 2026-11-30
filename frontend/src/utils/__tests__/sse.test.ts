@@ -204,4 +204,28 @@ describe("consumeSSEStream", () => {
     await consumeSSEStream({} as Response, {}, { onDone });
     expect(onDone).not.toHaveBeenCalled();
   });
+
+  it("parses CRLF (\\r\\n\\r\\n) SSE blocks emitted by reverse proxies", async () => {
+    const stream = [
+      "event: started\r\ndata: {}\r\n\r\n",
+      'event: progress\r\ndata: {"title":"crlf"}\r\n\r\n',
+    ].join("");
+    const response = makeResponse([stream]);
+    const started = vi.fn();
+    const progress = vi.fn();
+    await consumeSSEStream(response, { started, progress });
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledWith({ title: "crlf" });
+  });
+
+  it("handles CRLF split across chunk boundaries", async () => {
+    const response = makeResponse([
+      'event: progress\r\ndata: {"title":"split"}\r',
+      "\n\r\n",
+    ]);
+    const progress = vi.fn();
+    await consumeSSEStream(response, { progress });
+    expect(progress).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenCalledWith({ title: "split" });
+  });
 });

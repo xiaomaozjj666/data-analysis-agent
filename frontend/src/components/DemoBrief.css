@@ -1,5 +1,8 @@
 .analysis-grid > .demo-brief { grid-column: 1 / -1; }
 .demo-brief {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
   scroll-margin-top: 84px;
   margin: 0 0 16px;
   padding: 20px 22px 18px;
@@ -29,6 +32,8 @@
   max-width: 68ch;
 }
 .demo-kpis {
+  min-width: 0;
+  max-width: 100%;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 16px 0;
@@ -37,6 +42,7 @@
   overflow: hidden;
 }
 .demo-kpi {
+  min-width: 0;
   display: grid;
   gap: 3px;
   padding: 12px 14px;
@@ -55,22 +61,26 @@
 .demo-kpi strong small { margin-left: 3px; font-size: 11px; font-weight: 400; color: var(--fg-subtle); }
 .demo-kpi em { color: var(--fg-subtle); font-size: 11px; font-style: normal; }
 .demo-chart-grid {
+  min-width: 0;
+  max-width: 100%;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .demo-chart {
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   margin: 0;
   padding: 12px 14px;
   border: 1px solid var(--border-muted);
   border-radius: 8px;
   background: var(--canvas-default);
 }
-.demo-chart figcaption { display: grid; gap: 2px; margin-bottom: 8px; }
-.demo-chart figcaption strong { font-size: 13px; font-weight: 600; color: var(--fg-default); }
-.demo-chart figcaption small { font-size: 11px; color: var(--fg-subtle); }
-.demo-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.demo-chart figcaption { display: grid; gap: 2px; margin-bottom: 8px; min-width: 0; }
+.demo-chart figcaption strong { font-size: 13px; font-weight: 600; color: var(--fg-default); overflow-wrap: anywhere; }
+.demo-chart figcaption small { font-size: 11px; color: var(--fg-subtle); overflow-wrap: anywhere; }
+.demo-chart svg { display: block; width: 100%; max-width: 100%; height: auto; overflow: hidden; }
 .demo-line-area { fill: color-mix(in srgb, var(--fg-default) 8%, transparent); }
 .demo-line-path { fill: none; stroke: var(--fg-default); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .demo-line-dot { fill: var(--fg-default); }
@@ -173,14 +183,20 @@
 .demo-scope { margin: 2px 0 0; color: var(--fg-subtle); font-size: 11px; }
 .demo-chart-empty { margin: 12px 0; color: var(--fg-subtle); font-size: 12px; }
 
-/* 信任链：五个节点，一条横线，点开看每一步在做什么。 */
+/* 信任链：五个节点，一条横线，窄屏在圆角容器内平滑横滑而不撑宽页面。 */
 .demo-trust {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 6px;
   border: 1px solid var(--border-muted);
   border-radius: 8px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
+.demo-trust::-webkit-scrollbar { display: none; }
 .demo-trust-step {
   flex: 1 1 0;
   min-width: 0;
@@ -190,14 +206,29 @@
   border: 0;
   border-left: 1px solid var(--border-muted);
   background: transparent;
-  color: var(--fg-subtle);
+  color: var(--fg-muted);
   text-align: left;
 }
 .demo-trust-step:first-child { border-left: 0; }
-.demo-trust-step:hover { background: var(--canvas-subtle); }
+.demo-trust-step:hover { background: var(--canvas-subtle); color: var(--fg-default); }
 .demo-trust-step.is-active { background: var(--canvas-subtle); color: var(--fg-default); }
 .demo-trust-step:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: -2px; }
-.demo-trust-step.is-off { opacity: 0.48; }
+/* 未启用步骤（如 02 谁能看）：绝不用低 opacity 导致对比度跌破 WCAG AA，
+   改用 --fg-subtle（亮/暗均 ≥6:1）+ 极淡斜纹背景清晰区分未启用状态。 */
+.demo-trust-step.is-off {
+  color: var(--fg-subtle);
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    color-mix(in srgb, var(--border-muted) 55%, transparent) 6px,
+    color-mix(in srgb, var(--border-muted) 55%, transparent) 7px
+  );
+}
+.demo-trust-step.is-off:hover,
+.demo-trust-step.is-off.is-active {
+  color: var(--fg-default);
+}
 .demo-trust-index { font-size: 9px; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
 .demo-trust-label { font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .demo-trust-detail { margin: 0 0 12px; color: var(--fg-subtle); font-size: 11px; line-height: 1.6; min-height: 17px; }
@@ -241,7 +272,14 @@
 .demo-selection span { margin-left: 8px; color: var(--fg-subtle); font-size: 11px; }
 @media (max-width: 860px) {
   .demo-trust { overflow-x: auto; }
-  .demo-trust-step { flex: 0 0 108px; }
+  .demo-trust-step { flex: 0 0 104px; }
+}
+@media (max-width: 680px) {
+  .demo-brief { padding: 14px 12px 14px; }
+  .demo-kpi { padding: 10px 10px; }
+  .demo-kpi strong { font-size: 18px; }
+  .demo-chart { padding: 10px 12px; }
+  .demo-donut-body { flex-wrap: wrap; gap: 12px; }
 }
 
 .demo-outlier-toggle {

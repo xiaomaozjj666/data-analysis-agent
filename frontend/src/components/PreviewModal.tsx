@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
-import { AlertTriangle, Columns2, Download, FileImage, Maximize2, Palette, RefreshCw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Columns2, Download, ExternalLink, FileImage, Maximize2, Minimize2, Palette, RefreshCw, X } from "lucide-react";
+import { API_URL } from "../constants";
 import { useAppStore } from "../store/useAppStore";
 import type { UseArtifactPreviewResult } from "../hooks/useArtifactPreview";
 import type { Artifact } from "../types";
@@ -31,14 +32,34 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
   } = preview;
 
   // 焦点管理：打开时记录触发元素并聚焦面板，关闭时把焦点还回触发元素；
-  // Tab 在面板内循环（焦点陷阱），避免键盘用户穿透模态操作背后页面。
+  // Tab 在面板内循环（焦点陷阱），Esc 处于全屏态时先退出全屏再关闭模态。
   const panelRef = useRef<HTMLElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const fullscreenRef = useRef(previewFullscreen);
+  fullscreenRef.current = previewFullscreen;
+  // 慢加载兜底：若 9 秒仍停留在 loading，给出重试与新标签页打开入口，避免永久转圈。
+  const [slowLoad, setSlowLoad] = useState(false);
+
+  useEffect(() => {
+    if (!previewLoading || previewError || !previewItem) {
+      setSlowLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), 9000);
+    return () => window.clearTimeout(timer);
+  }, [previewLoading, previewError, previewItem]);
+
   useEffect(() => {
     if (!previewItem) return;
     restoreFocusRef.current = document.activeElement as HTMLElement | null;
     panelRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && fullscreenRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPreviewFullscreen(false);
+        return;
+      }
       if (e.key !== "Tab" || !panelRef.current) return;
       const focusables = panelRef.current.querySelectorAll<HTMLElement>(
         'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
@@ -59,7 +80,7 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
       document.removeEventListener("keydown", onKeyDown);
       restoreFocusRef.current?.focus?.();
     };
-  }, [previewItem]);
+  }, [previewItem, setPreviewFullscreen]);
 
   // 主题联动（#1）父 → 子：React 主题变化或图表加载完成时，向所有预览 iframe
   // postMessage 当前主题；iframe 内桥接脚本改写 data-theme，触发图表重新着色。
@@ -86,6 +107,10 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
   }, [setTheme]);
 
   if (!previewItem) return null;
+
+  const directPreviewHref = previewItem.preview_url
+    ? `${API_URL}${previewItem.preview_url}`
+    : null;
 
   return (
     <div
@@ -126,8 +151,8 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
               </button>
             )}
             {/* 全屏切换（#17）：撑满视口，配合响应式 resize 自适应图表尺寸 */}
-            <button type="button" title="全屏" aria-label={previewFullscreen ? "退出全屏" : "全屏预览"} onClick={() => setPreviewFullscreen(v => !v)}>
-              <Maximize2 size={15} />
+            <button type="button" title={previewFullscreen ? "退出全屏 (Esc)" : "全屏预览"} aria-label={previewFullscreen ? "退出全屏" : "全屏预览"} onClick={() => setPreviewFullscreen(v => !v)}>
+              {previewFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </button>
             <button type="button" className="icon-button" title="关闭预览 (Esc)" aria-label="关闭预览" onClick={closeArtifactPreview}><X size={17} /></button>
           </div>
@@ -136,7 +161,19 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
           <div className="chart-edit-panel">
             <label>
               <span>标题</span>
-              <input type="text" value={chartEditTitle} onChange={(e) => setChartEditTitle(e.target.value)} placeholder="图表标题" />
+              <input
+                type="text"
+                value={chartEditTitle}
+                onChange={(e) => setChartEditTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter" && !chartEditSaving) {
+                    e.preventDefault();
+                    void editChart();
+                  }
+                }}
+                placeholder="图表标题"
+              />
             </label>
             <label>
               <span>主色</span>
@@ -165,25 +202,57 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
         )}
         <div className={`preview-stage ${compareMode && compareItem ? "is-comparing" : ""}`}>
           {previewError && (
-            <div className="preview-loading preview-error">
+            <div className="preview-loading preview-error" role="alert">
               <AlertTriangle size={18} />
               <span>{previewError}</span>
-              <button type="button" className="retry-button" onClick={() => openArtifactPreview(previewItem)}>
-                <RefreshCw size={13} />重试
-              </button>
+              <div className="preview-fallback-actions">
+                <button type="button" className="retry-button" onClick={() => openArtifactPreview(previewItem)}>
+                  <RefreshCw size={13} />重试
+                </button>
+                {directPreviewHref && (
+                  <a
+                    className="preview-open-tab"
+                    href={directPreviewHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink size={13} />在新标签页打开
+                  </a>
+                )}
+                <button type="button" className="preview-open-tab" onClick={() => onDownload(previewItem)}>
+                  <Download size={13} />下载 HTML
+                </button>
+              </div>
             </div>
           )}
           {/* 主图表 */}
           <div className="preview-frame">
             {/* 加载骨架屏（#26）：替代旋转 spinner，视觉上预告柱状图布局 */}
             {previewLoading && !previewError && (
-              <div className="preview-skeleton">
+              <div className="preview-skeleton" role="status">
                 <div className="skeleton-chart">
                   <div className="skeleton-bar" style={{ width: "60%", height: "40%" }} />
                   <div className="skeleton-bar" style={{ width: "80%", height: "60%" }} />
                   <div className="skeleton-bar" style={{ width: "45%", height: "30%" }} />
                 </div>
-                <small>正在准备交互图表…</small>
+                <small>{slowLoad ? "图表加载时间较长，您可以重试或在新标签页打开…" : "正在准备交互图表…"}</small>
+                {slowLoad && (
+                  <div className="preview-fallback-actions">
+                    <button type="button" className="retry-button" onClick={() => openArtifactPreview(previewItem)}>
+                      <RefreshCw size={13} />重试
+                    </button>
+                    {directPreviewHref && (
+                      <a
+                        className="preview-open-tab"
+                        href={directPreviewHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink size={13} />在新标签页打开
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             {previewHtml && !previewError && (

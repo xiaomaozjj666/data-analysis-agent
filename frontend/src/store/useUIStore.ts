@@ -66,21 +66,43 @@ export const useUIStore = create<UIState>((set) => ({
   setPreviewLoading: (v) => set({ previewLoading: v }),
   setPreviewError: (v) => set({ previewError: v }),
   setCommandOpen: (updater) =>
-    set((state) => ({
-      commandOpen:
-        typeof updater === "function" ? updater(state.commandOpen) : updater,
-    })),
+    set((state) => {
+      const next =
+        typeof updater === "function" ? updater(state.commandOpen) : updater;
+      if (next) {
+        return { commandOpen: true, helpOpen: false, schedulesOpen: false };
+      }
+      return { commandOpen: false };
+    }),
   setCommandQuery: (v) => set({ commandQuery: v }),
   setHelpOpen: (updater) =>
-    set((state) => ({
-      helpOpen:
-        typeof updater === "function" ? updater(state.helpOpen) : updater,
-    })),
+    set((state) => {
+      const next =
+        typeof updater === "function" ? updater(state.helpOpen) : updater;
+      if (next) {
+        return {
+          helpOpen: true,
+          commandOpen: false,
+          commandQuery: "",
+          schedulesOpen: false,
+        };
+      }
+      return { helpOpen: false };
+    }),
   setSchedulesOpen: (updater) =>
-    set((state) => ({
-      schedulesOpen:
-        typeof updater === "function" ? updater(state.schedulesOpen) : updater,
-    })),
+    set((state) => {
+      const next =
+        typeof updater === "function" ? updater(state.schedulesOpen) : updater;
+      if (next) {
+        return {
+          schedulesOpen: true,
+          commandOpen: false,
+          commandQuery: "",
+          helpOpen: false,
+        };
+      }
+      return { schedulesOpen: false };
+    }),
   setLocale: (locale) => {
     try {
       window.localStorage.setItem(LOCALE_KEY, locale);

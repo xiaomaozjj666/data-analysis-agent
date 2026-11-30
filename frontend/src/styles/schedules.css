@@ -8,12 +8,13 @@
 .schedule-panel-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 220;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding: 6vh 16px;
-  background: rgba(9, 9, 11, 0.36);
+  background: rgba(9, 9, 11, 0.45);
+  backdrop-filter: blur(4px);
   overflow-y: auto;
 }
 

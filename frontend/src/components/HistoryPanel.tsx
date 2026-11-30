@@ -57,6 +57,9 @@ interface HistoryPanelProps {
   onImportSession?: (file: File) => void;
   onDeleteSession?: (item: HistorySessionItem) => void;
   onRenameSession?: (item: HistorySessionItem, title: string) => void;
+  // 清理未运行且无产物的空会话
+  onCleanupEmpty?: () => void | Promise<void>;
+  cleaningEmpty?: boolean;
 }
 
 // 历史会话面板：可折叠的侧边栏组件，按时间分组列出最近会话并允许切换。
@@ -71,6 +74,7 @@ interface HistoryPanelProps {
 const HistoryPanel = React.memo(function HistoryPanel({
   sessions, currentSessionId, onSelect, onRefresh, loading, expanded, onToggle, historyError, switchingSessionId,
   exportingSessionId, onExportSession, onImportSession, onDeleteSession, onRenameSession,
+  onCleanupEmpty, cleaningEmpty,
 }: HistoryPanelProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -78,16 +82,17 @@ const HistoryPanel = React.memo(function HistoryPanel({
   // 隐藏的文件 input：触发浏览器原生文件选择对话框，选中后回调 onImportSession
   const importInputRef = useRef<HTMLInputElement>(null);
   // 搜索 + 状态过滤 + 排序：文本匹配与状态筛选 AND 组合，先过滤再分组。
-  // 本地过滤即可——历史列表通常 ≤ 30 条，前端 filter 毫秒级。
+  // 同时搜索自定义标题 s.title 与原始文件名 s.filename，重命名后依然可检索。
   const filtered = useMemo<HistorySessionItem[]>(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = sessions || [];
     const matched = q
       ? list.filter((s) => {
+          const title = (s.title || "").toLowerCase();
           const filename = (s.filename || "").toLowerCase();
           const task = (s.current_task || s.task || "").toLowerCase();
           const response = ((s.last_result?.response as string | undefined) || "").toLowerCase();
-          return filename.includes(q) || task.includes(q) || response.includes(q);
+          return title.includes(q) || filename.includes(q) || task.includes(q) || response.includes(q);
         })
       : list;
     const statusFiltered = statusFilter === "all"
@@ -100,23 +105,37 @@ const HistoryPanel = React.memo(function HistoryPanel({
       return sortOrder === "recent" ? tb - ta : ta - tb;
     });
   }, [sessions, searchQuery, statusFilter, sortOrder]);
-  const groups = useMemo(() => groupSessionsByTime(filtered), [filtered]);
+  const groups = useMemo(() => groupSessionsByTime(filtered, sortOrder), [filtered, sortOrder]);
   const isEmpty = !sessions?.length && !loading;
   const isFiltering = searchQuery.trim().length > 0 || statusFilter !== "all";
   const noResults = isFiltering && filtered.length === 0 && !loading;
 
   return (
-    <div className="sidebar-section history-section">
-      <button type="button" className="history-toggle" onClick={onToggle} aria-expanded={expanded}>
-        <History size={14} />
-        <span className="sidebar-label">历史会话</span>
-        {sessions && sessions.length > 0 && <em className="history-total">{sessions.length}</em>}
-        <ChevronRight size={13} className={expanded ? "rot-90" : ""} />
-      </button>
+    <div className={`sidebar-section history-section${expanded ? " is-expanded" : ""}`}>
+      <div className="history-header">
+        <button type="button" className="history-toggle" onClick={onToggle} aria-expanded={expanded}>
+          <History size={14} />
+          <span className="sidebar-label">历史会话</span>
+          {sessions && sessions.length > 0 && <em className="history-total">{sessions.length}</em>}
+          <ChevronRight size={13} className={expanded ? "rot-90" : ""} />
+        </button>
+        {expanded && (
+          <div className="history-header-actions">
+            {/* 导入会话：选择 .zip 文件交给后端解析并恢复会话 */}
+            <button type="button" className="history-import" onClick={() => importInputRef.current?.click()} title="导入会话" aria-label="从 ZIP 文件导入会话">
+              <Upload size={12} />
+              导入
+            </button>
+            <button type="button" className="history-refresh" onClick={onRefresh} disabled={loading} title="刷新历史" aria-label="刷新历史会话列表">
+              <RefreshCw size={12} className={loading ? "spin" : ""} />
+              {loading ? "加载中" : "刷新"}
+            </button>
+          </div>
+        )}
+      </div>
       {/* 会话搜索框：始终可见（不随 expanded 切换挂载/卸载），
           让用户在折叠态也能直接输入关键词，展开后即看到过滤结果。
-          placeholder 改为"搜索会话…"，因为匹配范围已涵盖任务文本与报告内容，
-          不再局限于文件名。 */}
+          placeholder 改为"搜索会话…"，因为匹配范围已涵盖标题、文件名、任务文本与报告内容。 */}
       <div className="history-search">
         <div className="history-search-wrap">
           <Search size={12} />
@@ -132,7 +151,7 @@ const HistoryPanel = React.memo(function HistoryPanel({
       </div>
       {expanded && (
         <>
-          {/* 高级筛选行：状态 chip（单选）+ 排序 chip，仅展开态可见 */}
+          {/* 高级筛选行：状态 chip 一行整齐排布 + 排序与空会话清理子行 */}
           <div className="history-filter-row">
             <div className="history-filter-chips" role="group" aria-label="按状态过滤">
               {STATUS_FILTERS.map((f) => (
@@ -147,34 +166,39 @@ const HistoryPanel = React.memo(function HistoryPanel({
                 </button>
               ))}
             </div>
-            <div className="history-sort-chips" role="group" aria-label="排序方式">
-              <button
-                type="button"
-                className={`history-chip ${sortOrder === "recent" ? "is-active" : ""}`}
-                onClick={() => setSortOrder("recent")}
-                aria-pressed={sortOrder === "recent"}
-              >
-                最近
-              </button>
-              <button
-                type="button"
-                className={`history-chip ${sortOrder === "earliest" ? "is-active" : ""}`}
-                onClick={() => setSortOrder("earliest")}
-                aria-pressed={sortOrder === "earliest"}
-              >
-                最早
-              </button>
+            <div className="history-toolbar-sub">
+              <div className="history-sort-chips" role="group" aria-label="排序方式">
+                <button
+                  type="button"
+                  className={`history-chip ${sortOrder === "recent" ? "is-active" : ""}`}
+                  onClick={() => setSortOrder("recent")}
+                  aria-pressed={sortOrder === "recent"}
+                >
+                  最近
+                </button>
+                <button
+                  type="button"
+                  className={`history-chip ${sortOrder === "earliest" ? "is-active" : ""}`}
+                  onClick={() => setSortOrder("earliest")}
+                  aria-pressed={sortOrder === "earliest"}
+                >
+                  最早
+                </button>
+              </div>
+              {onCleanupEmpty && (
+                <button
+                  type="button"
+                  className="history-cleanup-btn"
+                  onClick={() => void onCleanupEmpty()}
+                  disabled={cleaningEmpty || loading}
+                  title="清理未运行且无产物的空会话"
+                >
+                  {cleaningEmpty ? <LoaderCircle size={11} className="spin" /> : <Trash2 size={11} />}
+                  {cleaningEmpty ? "清理中…" : "清理空会话"}
+                </button>
+              )}
             </div>
           </div>
-          <button type="button" className="history-refresh" onClick={onRefresh} disabled={loading} title="刷新历史" aria-label="刷新历史会话列表">
-            <RefreshCw size={12} className={loading ? "spin" : ""} />
-            {loading ? "加载中" : "刷新"}
-          </button>
-          {/* 导入会话：选择 .zip 文件交给后端解析并恢复会话 */}
-          <button type="button" className="history-import" onClick={() => importInputRef.current?.click()} title="导入会话" aria-label="从 ZIP 文件导入会话">
-            <Upload size={12} />
-            导入
-          </button>
           <input
             ref={importInputRef}
             type="file"
@@ -187,59 +211,61 @@ const HistoryPanel = React.memo(function HistoryPanel({
               e.target.value = "";
             }}
           />
-          {noResults ? (
-            <div className="history-search-empty">
-              {searchQuery.trim() ? `没有匹配「${searchQuery.trim()}」的会话` : "没有符合条件的会话"}
-            </div>
-          ) : isEmpty ? (
-            <div className="history-empty">
-              <History size={16} />
-              {historyError ? (
-                <>
-                  <p>历史会话加载失败，请检查网络后重试。</p>
-                  <button type="button" className="history-retry" onClick={onRefresh}>重新加载</button>
-                </>
-              ) : (
-                <p>还没有历史会话，上传数据后会自动出现在这里。</p>
-              )}
-            </div>
-          ) : loading && !sessions?.length ? (
-            <ul className="history-list history-skeleton" aria-hidden="true">
-              {[0, 1, 2].map((index) => (
-                <li key={index}>
-                  <div className="skeleton-row">
-                    <span className="skeleton-icon" />
-                    <span className="skeleton-lines">
-                      <span className="skeleton-line skeleton-line-wide" />
-                      <span className="skeleton-line skeleton-line-narrow" />
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            groups.map((group) => (
-              <div key={group.label} className="history-group">
-                <span className="history-group-label">{group.label}</span>
-                <ul className="history-list">
-                  {group.items.map((item) => (
-                    <HistoryItem
-                      key={item.id}
-                      item={item}
-                      active={item.id === currentSessionId}
-                      switching={switchingSessionId === item.id}
-                      switchingAny={switchingSessionId != null}
-                      exporting={exportingSessionId === item.id}
-                      onSelect={onSelect}
-                      onExport={onExportSession}
-                      onDelete={onDeleteSession}
-                      onRename={onRenameSession}
-                    />
-                  ))}
-                </ul>
+          <div className="history-scroll">
+            {noResults ? (
+              <div className="history-search-empty">
+                {searchQuery.trim() ? `没有匹配「${searchQuery.trim()}」的会话` : "没有符合条件的会话"}
               </div>
-            ))
-          )}
+            ) : isEmpty ? (
+              <div className="history-empty">
+                <History size={16} />
+                {historyError ? (
+                  <>
+                    <p>历史会话加载失败，请检查网络后重试。</p>
+                    <button type="button" className="history-retry" onClick={onRefresh}>重新加载</button>
+                  </>
+                ) : (
+                  <p>还没有历史会话，上传数据后会自动出现在这里。</p>
+                )}
+              </div>
+            ) : loading && !sessions?.length ? (
+              <ul className="history-list history-skeleton" aria-hidden="true">
+                {[0, 1, 2].map((index) => (
+                  <li key={index}>
+                    <div className="skeleton-row">
+                      <span className="skeleton-icon" />
+                      <span className="skeleton-lines">
+                        <span className="skeleton-line skeleton-line-wide" />
+                        <span className="skeleton-line skeleton-line-narrow" />
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              groups.map((group) => (
+                <div key={group.label} className="history-group">
+                  <span className="history-group-label">{group.label}</span>
+                  <ul className="history-list">
+                    {group.items.map((item) => (
+                      <HistoryItem
+                        key={item.id}
+                        item={item}
+                        active={item.id === currentSessionId}
+                        switching={switchingSessionId === item.id}
+                        switchingAny={switchingSessionId != null}
+                        exporting={exportingSessionId === item.id}
+                        onSelect={onSelect}
+                        onExport={onExportSession}
+                        onDelete={onDeleteSession}
+                        onRename={onRenameSession}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ))
+            )}
+          </div>
         </>
       )}
     </div>
@@ -340,6 +366,7 @@ const HistoryItem = React.memo(function HistoryItem({
             maxLength={80}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") { e.preventDefault(); commitRename(); }
               if (e.key === "Escape") { e.preventDefault(); setEditing(false); }
             }}
@@ -369,7 +396,13 @@ const HistoryItem = React.memo(function HistoryItem({
         {switching ? (
           <LoaderCircle size={13} className="spin" />
         ) : (item.artifact_count || 0) > 0 ? (
-          <em className="history-count">{item.artifact_count}</em>
+          <em
+            className="history-count"
+            title={`${item.artifact_count} 个产物`}
+            aria-label={`${item.artifact_count} 个产物`}
+          >
+            {item.artifact_count}
+          </em>
         ) : null}
       </button>
       {/* 操作按钮组：重命名 + 导出 + 删除并排，hover 列表项时淡入，不遮挡会话文字 */}

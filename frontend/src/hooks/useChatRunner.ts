@@ -1,13 +1,15 @@
 import { useRef, type RefObject } from "react";
 import { useAppStore } from "../store/useAppStore";
-import { ApiError, describeApiError, requestHeaders } from "../utils/api";
+import { useChatStore } from "../store/useChatStore";
+import { useSessionStore } from "../store/useSessionStore";
+import { api, ApiError, describeApiError, requestHeaders } from "../utils/api";
 import { consumeSSEStream } from "../utils/sse";
 import { SSE_EVENT_TYPES } from "../utils/sse-events";
 import { API_URL } from "../constants";
 import type { FollowUpMessage } from "../types";
 
 interface UseChatRunnerResult {
-  startFollowUp: () => Promise<void>;
+  startFollowUp: (messageOverride?: string | unknown) => Promise<void>;
   stopFollowUp: () => void;
   // 共享 ref：App.tsx 的 handleSessionLost / deleteSession 需要中断追问流；
   // followUpInputRef 由 ConversationThread 受控聚焦使用（handleEditFollowUp
@@ -22,22 +24,29 @@ interface UseChatRunnerResult {
 function useChatRunner(): UseChatRunnerResult {
   // 所有 UI 状态从 Zustand store 获取，与原 App.tsx 同源。
   const {
-    session, followUpInput, chatRunning, running,
+    session, running,
     setChatRunning, setError, setFollowUpInput, setFollowUps, setSession,
   } = useAppStore();
 
   const followUpInputRef = useRef<HTMLTextAreaElement>(null);
   const chatControllerRef = useRef<AbortController | null>(null);
+  const chatSessionIdRef = useRef<string | null>(null);
 
   // 轻量追问：基于已有分析结果继续提问，走 /chat/stream 端点。
   // 与 startAnalysis 的区别：
   //   - 不触发 plan→execute→finalize 工作流，单次 ReAct 循环回答
   //   - 回答渲染为对话气泡（而非主报告区），保留主报告不动
   //   - 工具调用时间线内嵌在气泡内，不占用 PlanPanel 的全局 toolTrace
-  //   - 新产物追加到 session.artifacts，让产物中心即时更新
-  async function startFollowUp() {
-    const message = followUpInput.trim();
-    if (!session || !message || chatRunning || running) return;
+  //   - 新产物按 name 去重合并到 session.artifacts，让产物中心即时更新
+  async function startFollowUp(messageOverride?: string | unknown) {
+    const raw =
+      typeof messageOverride === "string"
+        ? messageOverride
+        : useChatStore.getState().followUpInput;
+    const message = raw.trim();
+    const activeSession = useSessionStore.getState().session ?? session;
+    const isChatRunning = useChatStore.getState().chatRunning;
+    if (!activeSession || !message || isChatRunning || running) return;
     setChatRunning(true);
     setError("");
     setFollowUpInput("");
@@ -47,14 +56,16 @@ function useChatRunner(): UseChatRunnerResult {
     setFollowUps((prev) => [...prev, userBubble, assistantBubble]);
     const controller = new AbortController();
     chatControllerRef.current = controller;
+    chatSessionIdRef.current = activeSession.id;
     let idleTimeout: number | null = null;
+    let sawTerminalEvent = false;
     const resetIdleTimeout = () => {
       if (idleTimeout != null) window.clearTimeout(idleTimeout);
       idleTimeout = window.setTimeout(() => controller.abort(), 120000);
     };
     resetIdleTimeout();
     try {
-      const response = await fetch(`${API_URL}/api/sessions/${session.id}/chat/stream`, {
+      const response = await fetch(`${API_URL}/api/sessions/${activeSession.id}/chat/stream`, {
         method: "POST",
         headers: requestHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ task: message }),
@@ -110,7 +121,8 @@ function useChatRunner(): UseChatRunnerResult {
           }));
         },
         [SSE_EVENT_TYPES.CHAT_DONE]: (data) => {
-          // 终态：写入完整回复（防止 chunk 丢失），标记非流式，追加新产物
+          sawTerminalEvent = true;
+          // 终态：写入完整回复（防止 chunk 丢失），标记非流式，按 name 去重合并产物
           appendToLastAssistant((last) => ({
             ...last,
             content: data.response || last.content,
@@ -120,12 +132,25 @@ function useChatRunner(): UseChatRunnerResult {
             usage: data.usage || last.usage,
           }));
           if (data.artifacts?.length) {
-            setSession((current) => current
-              ? { ...current, artifacts: [...(current.artifacts || []), ...(data.artifacts || [])] }
-              : current);
+            setSession((current) => {
+              if (!current) return current;
+              const merged = [...(current.artifacts || [])];
+              const indexByName = new Map(merged.map((item, idx) => [item.name, idx]));
+              for (const incoming of data.artifacts || []) {
+                const existingIdx = indexByName.get(incoming.name);
+                if (existingIdx !== undefined) {
+                  merged[existingIdx] = incoming;
+                } else {
+                  indexByName.set(incoming.name, merged.length);
+                  merged.push(incoming);
+                }
+              }
+              return { ...current, artifacts: merged };
+            });
           }
         },
         [SSE_EVENT_TYPES.CANCELLED]: (data) => {
+          sawTerminalEvent = true;
           appendToLastAssistant((last) => ({
             ...last,
             streaming: false,
@@ -133,9 +158,25 @@ function useChatRunner(): UseChatRunnerResult {
           }));
         },
         [SSE_EVENT_TYPES.ERROR]: (data) => {
+          sawTerminalEvent = true;
           throw new Error(data.message || "追问失败");
         },
       }, { onChunk: resetIdleTimeout });
+      // 静默断流兜底：反代超时或服务端异常断开时流正常 EOF，却没有收到
+      // chat_done / cancelled / error，避免气泡永远卡在 streaming=true。
+      if (!sawTerminalEvent) {
+        appendToLastAssistant((last) =>
+          last.streaming
+            ? {
+                ...last,
+                streaming: false,
+                error: controller.signal.aborted
+                  ? "追问已取消或超时。"
+                  : "连接已中断，未收到完整回复，请重试。",
+              }
+            : last,
+        );
+      }
     } catch (err) {
       const error = err as Error;
       if (error.name === "AbortError") {
@@ -159,13 +200,25 @@ function useChatRunner(): UseChatRunnerResult {
       }
     } finally {
       if (idleTimeout != null) window.clearTimeout(idleTimeout);
-      if (chatControllerRef.current === controller) chatControllerRef.current = null;
+      if (chatControllerRef.current === controller) {
+        chatControllerRef.current = null;
+        chatSessionIdRef.current = null;
+      }
       setChatRunning(false);
     }
   }
 
   function stopFollowUp() {
-    chatControllerRef.current?.abort();
+    const activeController = chatControllerRef.current;
+    const activeSessionId = chatSessionIdRef.current ?? useSessionStore.getState().session?.id;
+    activeController?.abort();
+    // 同时通知后端取消正在执行的 chat/stream，防止反代缓冲断开后后端继续消耗模型额度。
+    if (activeController && activeSessionId) {
+      void api(`/api/sessions/${activeSessionId}/cancel`, {
+        method: "POST",
+        timeoutMs: 10000,
+      }).catch(() => null);
+    }
   }
 
   return { startFollowUp, stopFollowUp, chatControllerRef, followUpInputRef };
