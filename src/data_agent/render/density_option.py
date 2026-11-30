@@ -507,7 +507,13 @@ def _density_legend(
     y_label: str,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """图例配置 + 单面板的「抽样原始点」细节图层（默认隐藏，靠图例开关）。"""
-    legend: dict[str, Any] = {**_ECHARTS_BASE_LEGEND, "top": "13.5%", "right": 24}
+    # 分面密度图的图例放在主标题/副标题下方、面板标题上方（top=64），避免
+    # 与最右侧分面的面板标题同高重叠；单面板保持紧贴顶栏下方。
+    legend: dict[str, Any] = {
+        **_ECHARTS_BASE_LEGEND,
+        "top": 64 if faceted else "13.5%",
+        "right": 24,
+    }
     if has_extremes:
         legend["data"] = ["最外围记录"]
     detail_series: dict[str, Any] | None = None

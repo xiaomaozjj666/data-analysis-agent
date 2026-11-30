@@ -92,8 +92,16 @@ def _echarts_sunburst(
         "emphasis": {"itemStyle": {"shadowBlur": 10, "shadowColor": "rgba(0,0,0,0.15)"}},
     }
     if not is_treemap:
-        series["radius"] = ["20%", "90%"]
+        # 外环半径与圆心下移：radius 90% + 居中时外环顶端几乎贴到画布顶边，
+        # 窄预览里直接盖住左上角主/副标题（实测重叠）。72% + 圆心 58% 让外环
+        # 顶端始终落在标题块（约 64px）之下。
+        series["radius"] = ["16%", "72%"]
+        series["center"] = ["50%", "58%"]
         series["nodeClick"] = "zoomToNode"
+    else:
+        # 矩形树图默认铺满容器（top 约 10%），顶部色块与标签会压住标题块；
+        # 显式让出标题区，底部留给面包屑导航。
+        series.update({"top": 84, "bottom": 40, "left": 16, "right": 16})
 
     return {
         "title": {**_ECHARTS_BASE_TITLE, "text": title, "subtext": "层级结构 · 点击下钻"},

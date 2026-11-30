@@ -219,14 +219,33 @@ def _figure(chart: dict[str, Any]) -> go.Figure:
             )
         )
 
+    has_legend = kind in {"multiline", "stacked", "area", "radar", "scatter", "box"}
     fig.update_layout(
-        title={"text": chart.get("title") or "预分析", "font": {"size": 16}},
+        title={
+            "text": chart.get("title") or "预分析",
+            "x": 0.01,
+            "xanchor": "left",
+            "y": 1,
+            "yref": "container",
+            "yanchor": "top",
+            "pad": {"t": 12},
+            "font": {"size": 16},
+        },
         template="plotly_white",
         height=420,
-        margin={"l": 48, "r": 24, "t": 56, "b": 48},
+        margin={"l": 48, "r": 24, "t": 56, "b": 92 if has_legend else 48},
         colorway=_SERIES,
         font={"family": "system-ui, -apple-system, 'Segoe UI', sans-serif"},
-        showlegend=kind in {"multiline", "stacked", "area", "radar", "scatter", "box"},
+        showlegend=has_legend,
+        legend={
+            "orientation": "h",
+            "x": 0.5,
+            "xanchor": "center",
+            "y": 0.01,
+            "yref": "container",
+            "yanchor": "bottom",
+            "font": {"size": 11},
+        },
         paper_bgcolor="#ffffff",
         plot_bgcolor="#ffffff",
     )

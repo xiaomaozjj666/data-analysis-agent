@@ -177,7 +177,7 @@ _DENSITY_SINGLE_LAYOUT = {
     "left": 7.0,  # 留给 y 轴刻度与轴名
     "right": 2.5,
     "top": 14.0,  # 主标题 + 副标题
-    "bottom": 14.0,  # x 轴刻度 + 轴名 + 档位色标
+    "bottom": 17.5,  # x 轴刻度 + 轴名 + 档位色标（防轴名撞色标）
     "hist": 9.0,  # 边缘直方图厚度
     "hist_gap": 1.5,  # 边缘直方图与主面板的间隙
     "hist_width": 8.5,  # 右侧 y 分布宽度
@@ -188,8 +188,8 @@ _DENSITY_SINGLE_LAYOUT = {
 _DENSITY_FACET_LAYOUT = {
     "left": 7.0,
     "right": 2.5,
-    "top": 13.5,
-    "bottom": 13.0,
+    "top": 19.0,  # 主标题 + 图例独立占一层，面板标题不与右上图例撞车
+    "bottom": 15.0,
     "gap_x": 3.2,
     "gap_y": 9.0,
     "title": 2.8,
@@ -332,6 +332,13 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
         // swapColor 原样返回，等效于直接回落亮色原值。
         if (!chart.__themeSnapshot) chart.__themeSnapshot = chart.getOption() || {};
         var cur = chart.__themeSnapshot;
+        // 只给原 option 里**已有**的组件换肤：setOption 合并语义下，给不存在的
+        // legend / toolbox / title 传配置会凭空创建一个默认组件——无图例的图
+        // （热力图 / 旭日图 / 直方图 / 单系列柱图）会在顶部正中冒出一个
+        // 「系列名」图例，窄容器下直接压在标题与工具箱上（实测重叠根因）。
+        if (!(cur.legend && cur.legend.length)) delete update.legend;
+        if (!(cur.toolbox && cur.toolbox.length)) delete update.toolbox;
+        if (!(cur.title && cur.title.length)) delete update.title;
         // title 可能是数组（分面密度图：首个是主标题，其余是各面板标题）：
         // 逐项带上原文重发（不依赖 setOption 对组件数组的按项合并语义），
         // 主标题跟主题字色、面板标题保持固定的青绿强调色在暗底上提亮。
@@ -588,7 +595,7 @@ _ECHARTS_HTML_TEMPLATE = """<!doctype html>
   /* 图表区域自适应容器尺寸：去掉 min-height: 560px 强制撑高，
      改为 min-height: 320px 保证小屏可读，高度 100% 填满预览模态。
      这样预览模态（840px 高）里图表会完整显示，不再溢出看不见。 */
-  #chart {{ width: 100%; height: 100%; min-height: 320px; }}
+  #chart {{ width: 100%; height: 100%; min-height: 240px; }}
   .interpretation {{
     border-top: 1px solid #e4e6ea;
     padding: 16px 24px;
@@ -644,6 +651,27 @@ _ECHARTS_HTML_TEMPLATE = """<!doctype html>
   var chart = echarts.init(el, null, {{renderer: 'canvas', devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)}});
   var option = {option};
   chart.setOption(option, true);
+  // 标题防重叠（title-fit）：主/副标题按容器实际宽度截断，右侧让出工具箱与
+  // 亮/暗按钮。ECharts 标题不会自动换行或避让，长标题在窄预览里会直接压到
+  // 右上角工具箱图标上；截断宽度随 resize 重新计算。分面多标题（数组）不处理。
+  var _fitTitle = function () {{
+    var t = option.title;
+    if (!t || Array.isArray(t) || !t.text) return;
+    var tb = option.toolbox, reserve = 58;
+    if (tb && tb.show !== false) {{
+      var feats = Object.keys(tb.feature || {{}});
+      var icons = feats.length + (feats.indexOf('dataZoom') >= 0 ? 1 : 0);
+      var size = typeof tb.itemSize === 'number' ? tb.itemSize : 15;
+      var gap = typeof tb.itemGap === 'number' ? tb.itemGap : 10;
+      var right = typeof tb.right === 'number' ? tb.right : 58;
+      reserve = Math.max(reserve, right + icons * size + Math.max(0, icons - 1) * gap + 28);
+    }}
+    var left = typeof t.left === 'number' ? t.left : 16;
+    var width = Math.max(96, chart.getWidth() - left - reserve);
+    chart.setOption({{ title: {{ textStyle: {{ width: width, overflow: 'truncate' }},
+                                subtextStyle: {{ width: width, overflow: 'truncate' }} }} }});
+  }};
+  _fitTitle();
   // 大数据散点自适应点径：dataZoom 放大后全量的 4px/50% 透明度点阵
   // 太淡，点径与不透明度随缩放倍数提升；回到全量恢复彩色点阵混合
   // （与 Plotly 分支的缩放自适应语义一致）。
@@ -703,7 +731,7 @@ _ECHARTS_HTML_TEMPLATE = """<!doctype html>
       _applyAdaptiveSize();
     }});
   }}
-  window.addEventListener('resize', function(){{ chart.resize(); }});
+  window.addEventListener('resize', function(){{ chart.resize(); _fitTitle(); }});
   // 主题切换：监听 prefers-color-scheme（暂只渲染浅色，预留深色扩展点）
   // 密度图的档位色板挂在顶层非标准键 densityBands 上：getOption() 不保证
   // 保留非标准键，这里顺手挂到实例上供换肤脚本取用（非密度图无此键，跳过）。

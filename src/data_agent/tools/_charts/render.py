@@ -44,6 +44,13 @@ from .scale import _apply_outlier_scale_controls
 from .stat import _plotly_binned_histogram, _plotly_box_from_stats
 from .validate import _numeric_columns
 
+#: 标题距画布顶边的像素：让出右上角 modebar（按钮 26px + 内边距），标题与
+#: modebar 不在同一水平带上，任何宽度下都不会重叠。
+_PLOTLY_TITLE_TOP = 36
+
+#: 散点结构注记里「y 均值」标签放到绘图区右侧边距（不压数据点）所需的右边距。
+_SCATTER_MEAN_LABEL_MARGIN_R = 108
+
 #: 散点矩阵（SPLOM）降采样上限：N 维 × M 行产生 N² 个子图，每个 trace 含
 #: 全量 M 行。8 维 10 万行 = 64 个 trace × 10 万点 = 640 万点负载，浏览器
 #: 会卡死。与 ECharts SPLOM 的 400 行抽样保持一致，超过则均匀抽样。
@@ -336,32 +343,48 @@ def apply_base_layout(fig: go.Figure, spec: Any, scale_details: dict[str, Any]) 
         colorway=_CHART_COLORS,
         margin=(
             # 3D 场景本身是正方形；通用页边距会在四周留下大片空白。
-            {"l": 0, "r": 0, "t": 56, "b": 70}
+            {"l": 0, "r": 0, "t": _PLOTLY_TITLE_TOP + 32, "b": 70}
             if spec.chart_type == "scatter_3d"
             else {
                 "l": 64,
                 "r": 36,
-                "t": 108
+                # 标题（双行：主标题 + 极端值/缺失组合附注）+ 绘图区正上方的
+                # 「主体尺度/全量视图」按钮各占一层，互不重叠。
+                "t": _PLOTLY_TITLE_TOP + 84
                 if scale_details["scale_mode"] == "robust"
                 or spec.coverage.get("missing_combinations")
-                else 76,
+                else _PLOTLY_TITLE_TOP + 48,
                 # 底部为横向图例预留空间（图例高约 30px + 刻度空间）
                 "b": 120,
             }
         ),
         hoverlabel={"bgcolor": "#102a2a", "font_color": "white"},
-        title={"x": 0.01, "xanchor": "left", "font": {"size": 22, "color": "#102a2a"}},
+        # 标题按**容器**顶边定位并下压 _PLOTLY_TITLE_TOP：默认的 y=auto 把标题放在
+        # 上边距正中，与右上角 modebar（约 0~30px）同一高度，窄预览里长标题直接
+        # 压在 modebar 图标上（实测重叠根因）。字号 18 让 600px 宽也放得下一行。
+        title={
+            "x": 0.01,
+            "xanchor": "left",
+            "y": 1,
+            "yref": "container",
+            "yanchor": "top",
+            "pad": {"t": _PLOTLY_TITLE_TOP},
+            "font": {"size": 18, "color": "#102a2a"},
+        },
         legend={
             # 图例放绘图区下方居中横向排布：竖排图例（含绘图区内
             # overlay）会挤压绘图区或在窄容器下溢出 SVG 被裁、或
             # 遮挡数据点。横向图例不占绘图区宽度、不遮挡数据，
             # 任何容器宽度都不溢出（放不下时 plotly 自动换行）。
-            # margin.b 需容纳图例高度（约 30px）+ 原底部刻度空间。
+            # 按**容器**底边定位（yref=container）：旧写法 y=-0.15 是绘图区
+            # 高度的比例，预览变矮时偏移量随之缩小，图例会上移压住 x 轴标题
+            # （3D 图则掉出画布底部被裁）。margin.b 容纳图例 + 刻度 + 轴标题。
             "orientation": "h",
             "x": 0.5,
             "xanchor": "center",
-            "y": -0.15,
-            "yanchor": "top",
+            "y": 0.01,
+            "yref": "container",
+            "yanchor": "bottom",
             "bgcolor": "rgba(255,255,255,0.82)",
             "bordercolor": "#D9E1DE",
             "borderwidth": 1,
@@ -460,6 +483,9 @@ def _add_scatter_structure(fig: go.Figure, spec: Any) -> None:
                 hoverinfo="skip",
             )
         )
+    # 均值标签放在绘图区**外侧**：「y 均值」进右边距（position=right → x=1 domain、
+    # xanchor=left），「x 均值」进上边距（position=top → 绘图区顶边之上）。旧写法
+    # top right 把两枚标签画在点云内部，直接压在数据点上（实测重叠）。
     if structure.get("mean_y") is not None:
         fig.add_hline(
             y=structure["mean_y"],
@@ -467,9 +493,11 @@ def _add_scatter_structure(fig: go.Figure, spec: Any) -> None:
             line_color="#9aa0a6",
             line_width=1.2,
             annotation_text=f"y 均值 {structure['mean_y']:,.1f}",
-            annotation_position="top right",
+            annotation_position="right",
             annotation_font={"size": 10, "color": "#6b7280"},
         )
+        current_r = fig.layout.margin.r if fig.layout.margin.r is not None else 0
+        fig.update_layout(margin={"r": max(current_r, _SCATTER_MEAN_LABEL_MARGIN_R)})
     if structure.get("mean_x") is not None:
         fig.add_vline(
             x=structure["mean_x"],
@@ -477,6 +505,6 @@ def _add_scatter_structure(fig: go.Figure, spec: Any) -> None:
             line_color="#9aa0a6",
             line_width=1.2,
             annotation_text=f"x 均值 {structure['mean_x']:,.1f}",
-            annotation_position="top right",
+            annotation_position="top",
             annotation_font={"size": 10, "color": "#6b7280"},
         )

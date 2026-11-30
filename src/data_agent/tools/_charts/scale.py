@@ -206,8 +206,11 @@ def _apply_outlier_scale_controls(
                 "direction": "right",
                 "x": 1,
                 "xanchor": "right",
-                "y": 1.16,
-                "yanchor": "top",
+                # 紧贴绘图区顶边之上（y=1 + yanchor=bottom）：旧写法 y=1.16 是绘图区
+                # 高度的比例，预览越高按钮越往上漂，会撞上右上角 modebar 或双行标题。
+                "y": 1,
+                "yanchor": "bottom",
+                "pad": {"b": 4},
                 "showactive": True,
                 "active": 0,
                 "buttons": [

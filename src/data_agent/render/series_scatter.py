@@ -100,8 +100,11 @@ def _append_structure_annotations(
                 # 白底衬垫保证压在点数上时也能读。
                 "label": {
                     "formatter": f"y 均值 {_format_number(mean_y)}",
-                    # 右对齐锚在线的右端内侧：左对齐会从锚点向右延伸、越过绘图区被裁
-                    "position": "insideEndTop",
+                    # 右对齐锚在线的右端内侧：左对齐会从锚点向右延伸、越过绘图区被裁。
+                    # 放在线**下方**（insideEndBottom）：趋势线标签固定在趋势线右端
+                    # 上方（insideEndTop），弱相关时趋势线近乎水平且贴着均值线，
+                    # 两个标签同在上方会叠成一团（实测「趋势 r=0.00」压住「y 均值」）。
+                    "position": "insideEndBottom",
                     "align": "right",
                     "color": "#6b7280",
                     "fontSize": 10,

@@ -29,7 +29,7 @@ _LEGEND_ANCHOR_FIX_SCRIPT = (
     "        try { Plotly.relayout(gd, {\n"
     "          'legend.orientation': 'h',\n"
     "          'legend.x': 0.5, 'legend.xanchor': 'center',\n"
-    "          'legend.y': -0.15, 'legend.yanchor': 'top',\n"
+    "          'legend.y': 0.01, 'legend.yref': 'container', 'legend.yanchor': 'bottom',\n"
     "          'margin.b': 120\n"
     "        }); } catch (_) {}\n"
     "      }\n"

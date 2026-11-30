@@ -25,6 +25,8 @@ from data_agent.render.primitives import (
     _echarts_value_axis,
     _format_time_categories,
     _hex_to_rgba,
+    _rotated_axis_name_gap,
+    _rotated_label_style,
     _safe_value,
     _series_color,
     _stacked_totals,
@@ -171,6 +173,7 @@ def _echarts_bar(
     x_label, y_label, agg_suffix, axis_values_x, categories = _bar_axis_context(
         df, x=x, y=y, color=color, aggregation=aggregation
     )
+    rotate = 30 if len(categories) > 8 else 0
 
     base: dict[str, Any] = {
         "title": {
@@ -190,10 +193,13 @@ def _echarts_bar(
                 "data": categories,
                 "name": x_label,
                 **_ECHARTS_X_AXIS_NAME,
+                # 旋转标签时轴名按倾斜标签的竖向投影下移，避免压在标签上
+                "nameGap": _rotated_axis_name_gap(categories, rotate),
                 "axisLabel": {
                     **_ECHARTS_BASE_AXIS["axisLabel"],
                     "hideOverlap": True,
-                    "rotate": 30 if len(categories) > 8 else 0,
+                    "rotate": rotate,
+                    **_rotated_label_style(rotate),
                 },
             }
         ],
@@ -347,9 +353,14 @@ def _line_series(
     # 峰谷标记 + 均值参考线（ECharts 官方折线示例标配）：单系列才加，
     # 多系列叠加会成视觉噪声；不足 5 个有效点时极值/均值无解读价值。
     if sum(1 for v in data if v is not None) >= 5:
+        # 大头针标签必须格式化：直接返回 v 会把 1244.43786621093 这类浮点长尾
+        # 原样画在 42px 的针头上，溢出到相邻的轴名/刻度上（实测窄预览重叠）。
         _mark_value_js = _JsFunction(
-            "function(p){var v=p.value;if(v==null)return '';"
-            "return Math.abs(v)>=10000?(v/10000).toFixed(1)+'\u4e07':v;}"
+            "function(p){var v=p.value;if(v==null||isNaN(v))return '';"
+            "var a=Math.abs(v);"
+            "if(a>=10000)return (v/10000).toFixed(1)+'\\u4e07';"
+            "if(a>=100)return Math.round(v).toLocaleString();"
+            "return String(Number(Number(v).toFixed(2)));}"
         )
         s["markPoint"] = {
             "symbol": "pin",

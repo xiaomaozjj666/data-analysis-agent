@@ -355,15 +355,22 @@ _PLOTLY_GL_REFRESH_SCRIPT = """<script>/*gl-refresh-fix*/
     }
     return false;
   }
+  // 纯 3D 图（scatter3d / surface）没有 2D 的 xaxis/yaxis：直接读 .range 会抛
+  // TypeError（实测 3D 曲面/3D 散点预览控制台报错，缩放自适应也没绑上）。
+  function axes2d(gd) {
+    var fl = gd && gd._fullLayout;
+    return fl && fl.xaxis && fl.yaxis && fl.xaxis.range && fl.yaxis.range ? fl : null;
+  }
   function recordRanges() {
     var gd = document.querySelector('.plotly-graph-div');
-    if (!gd || !gd._fullLayout) return;
-    fullRanges = { x: gd._fullLayout.xaxis.range, y: gd._fullLayout.yaxis.range };
+    var fl = axes2d(gd);
+    if (!fl) return;
+    fullRanges = { x: fl.xaxis.range, y: fl.yaxis.range };
   }
   // 缩放倍数：当前轴范围相对初始全量范围的宽度比（x/y 取较大者）
   function zoomLevel() {
     var gd = document.querySelector('.plotly-graph-div');
-    if (!gd || !gd._fullLayout) return 1;
+    if (!axes2d(gd)) return 1;
     var factor = 1;
     if (fullRanges && fullRanges.x && gd._fullLayout.xaxis.range) {
       var fx = Math.abs(fullRanges.x[1] - fullRanges.x[0]) || 1;
@@ -808,7 +815,7 @@ def _render_plotly_html(
     style = (
         "html,body{width:100%;height:100%;margin:0;background:#fbfaf5;overflow:hidden;"
         "font-family:'IBM Plex Sans','Noto Sans SC',sans-serif}"
-        ".plotly-graph-div{width:100% !important;height:100% !important;min-height:440px}"
+        ".plotly-graph-div{width:100% !important;height:100% !important;min-height:240px}"
         ".layout{display:flex;flex-direction:column;height:100%}"
         ".chart-wrap{flex:1;min-height:0}"
         ".plotly-interpretation{border-top:1px solid #e5e7eb;padding:14px 24px;background:#f9fafb;"

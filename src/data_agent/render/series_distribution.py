@@ -27,6 +27,8 @@ from data_agent.render.primitives import (
     _echarts_value_axis,
     _format_number,
     _hex_to_rgba,
+    _rotated_axis_name_gap,
+    _rotated_label_style,
     _safe_value,
     _series_color,
 )
@@ -84,8 +86,10 @@ def _echarts_pie(
             {
                 "name": _build_axis_label(value_col) if value_col else "计数",
                 "type": "pie",
-                "radius": ["42%", "68%"],
-                "center": ["40%", "52%"],
+                # 环下移、略收半径：外侧标签（类名 + 占比两行）在窄预览里会顶到
+                # 左上角副标题；圆心 58% + 外径 60% 保证标签始终在标题块之下。
+                "radius": ["36%", "60%"],
+                "center": ["42%", "58%"],
                 "avoidLabelOverlap": True,
                 "itemStyle": {"borderColor": "#fff", "borderWidth": 2, "borderRadius": 6},
                 "label": {
@@ -143,7 +147,14 @@ def _echarts_histogram(
                 "data": categories,
                 "name": x_label,
                 **_ECHARTS_X_AXIS_NAME,
-                "axisLabel": {**_ECHARTS_BASE_AXIS["axisLabel"], "rotate": 35},
+                # 35° 区间标签的竖向投影远超默认 nameGap，轴名下移避免压字
+                "nameGap": _rotated_axis_name_gap(categories, 35),
+                "axisLabel": {
+                    **_ECHARTS_BASE_AXIS["axisLabel"],
+                    "rotate": 35,
+                    "hideOverlap": True,
+                    **_rotated_label_style(35),
+                },
             }
         ],
         # Y 轴范围必须按分箱频数计算（并入 0 作基线）；若误用原始 x 列取值，
@@ -315,6 +326,7 @@ def _echarts_box(
         }
     )
 
+    box_rotate = 30 if len(categories) > 8 else 0
     option: dict[str, Any] = {
         "title": {
             **_ECHARTS_BASE_TITLE,
@@ -333,9 +345,11 @@ def _echarts_box(
                 "data": categories,
                 "name": x_label,
                 **_ECHARTS_X_AXIS_NAME,
+                "nameGap": _rotated_axis_name_gap(categories, box_rotate),
                 "axisLabel": {
                     **_ECHARTS_BASE_AXIS["axisLabel"],
-                    "rotate": 30 if len(categories) > 8 else 0,
+                    "rotate": box_rotate,
+                    **_rotated_label_style(box_rotate),
                 },
             }
         ],

@@ -89,6 +89,40 @@ def _series_color(index: int) -> str:
     return _ECHARTS_PALETTE[index % len(_ECHARTS_PALETTE)]
 
 
+#: 旋转类目标签的最大宽度（px）：超长类目名截断（``overflow: truncate``），
+#: 否则 30° 旋转后的标签可以向下延伸上百像素，压住轴名并挤掉绘图区。
+_ROTATED_LABEL_MAX_WIDTH = 96
+
+
+def _estimate_label_width(text: str, font_size: int = 12) -> float:
+    """粗估单行标签像素宽度：CJK/全角按 1 个字号宽，其余按 0.6 个字号宽。"""
+    return float(sum(font_size if ord(char) > 0x2E7F else font_size * 0.6 for char in text))
+
+
+def _rotated_axis_name_gap(categories: list[Any], rotate: float, *, base_gap: int = 32) -> int:
+    """类目轴旋转标签时，轴名（nameLocation=middle）与轴线的距离。
+
+    固定 ``nameGap=32`` 只容得下水平的一行标签；标签旋转 30°~35° 后其竖向
+    投影是 ``宽 × sin(θ) + 高 × cos(θ)``，轴名会直接压在倾斜标签上（实测直方
+    图「1199.1-1260.7」类区间标签与轴名重叠）。按最长标签（截断上限内）的
+    投影高度推算，再留 14px 间隙。
+    """
+    if not rotate:
+        return base_gap
+    widest = max((_estimate_label_width(str(c)) for c in categories), default=0.0)
+    widest = min(widest, float(_ROTATED_LABEL_MAX_WIDTH))
+    theta = math.radians(abs(rotate))
+    projected = widest * math.sin(theta) + 12 * math.cos(theta)
+    return max(base_gap, int(math.ceil(projected)) + 14)
+
+
+def _rotated_label_style(rotate: float) -> dict[str, Any]:
+    """旋转类目标签的截断配置（与 ``_rotated_axis_name_gap`` 的宽度上限一致）。"""
+    if not rotate:
+        return {}
+    return {"width": _ROTATED_LABEL_MAX_WIDTH, "overflow": "truncate"}
+
+
 def _stacked_totals(
     df: pd.DataFrame,
     *,
