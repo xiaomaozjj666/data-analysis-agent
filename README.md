@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/FastAPI-API-009688" alt="FastAPI" />
   <img src="https://img.shields.io/badge/LangGraph-agent-4D6BFE" alt="LangGraph" />
   <img src="https://img.shields.io/badge/Docker-ready-2496ED" alt="Docker" />
-  <img src="https://img.shields.io/badge/tests-2096%20backend%20%C2%B7%20498%20frontend-brightgreen" alt="后端 2096 项、前端 498 项自动化测试" />
+  <img src="https://img.shields.io/badge/tests-2106%20backend%20%C2%B7%20541%20frontend-brightgreen" alt="后端 2106 项、前端 541 项自动化测试" />
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" />
 </p>
 
@@ -127,7 +127,7 @@ flowchart LR
 - 模型接入：DeepSeek（Web 默认，支持 thinking mode）；CLI / MCP 通过 `MODEL_PROVIDER` 也支持 OpenAI 及任意 OpenAI 兼容服务
 - 数据分析：pandas、NumPy、SciPy、scikit-learn、Plotly、Kaleido、openpyxl、PyArrow、pdfplumber、python-docx
 - 存储：本地文件系统 / boto3（S3 / R2）
-- 前端：TypeScript、React 19、Vite、Zustand、lucide-react、motion、react-markdown（Vitest）
+- 前端：TypeScript、React 19、Vite、Zustand、lucide-react、react-markdown（Vitest）
 - CLI：Typer + Rich
 
 ## 快速开始
