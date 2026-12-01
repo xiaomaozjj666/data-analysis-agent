@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -587,19 +588,106 @@ def _truncate_tool_message(message: Any) -> Any:
     return message
 
 
+_SCHEMA_ERROR_HINTS = (
+    "not in index",
+    "不存在",
+    "no such column",
+    "unknown column",
+    "missing column",
+    "找不到列",
+)
+_QUOTED_KEY_RE = re.compile(r"['\"「]([^'\"」]+)['\"」]")
+_AVAILABLE_COLS_RE = re.compile(r"可用列[：:]\s*([^。\n]+)")
+
+
+def _extract_tool_columns(request: Any, detail: str) -> list[str]:
+    """尽力从工具闭包中的 DataWorkspace 或异常文案提取可用列名，供模糊匹配建议。"""
+    tool_obj = getattr(request, "tool", None)
+    func = getattr(tool_obj, "func", None)
+    closure = getattr(func, "__closure__", None) or ()
+    for cell in closure:
+        try:
+            val = cell.cell_contents
+        except ValueError:
+            continue
+        df = getattr(val, "dataframe", None)
+        columns = getattr(df, "columns", None)
+        if columns is not None:
+            try:
+                return [str(col) for col in columns]
+            except Exception:
+                pass
+    match = _AVAILABLE_COLS_RE.search(detail)
+    if match:
+        return [item.strip() for item in re.split(r"[,，、\s]+", match.group(1)) if item.strip()]
+    return []
+
+
+def _extract_missing_column_name(exc: Exception) -> str:
+    if isinstance(exc, KeyError) and exc.args:
+        raw = str(exc.args[0]).strip()
+        raw = raw.split("；", 1)[0].strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
+            return raw[1:-1]
+        return raw
+    match = _QUOTED_KEY_RE.search(str(exc))
+    return match.group(1) if match else ""
+
+
 @wrap_tool_call
 def _handle_tool_error(request: Any, handler: Any) -> ToolMessage:
     try:
         return _truncate_tool_message(handler(request))
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
-        error_code = "format_error" if _is_recoverable_format_error(detail) else "tool_error"
-        return ToolMessage(
-            content=(
+        lowered = detail.lower()
+        tool_call = getattr(request, "tool_call", None) or {}
+        tool_name = str(tool_call.get("name") or "")
+        is_schema = isinstance(exc, KeyError) or any(hint in lowered for hint in _SCHEMA_ERROR_HINTS)
+
+        if is_schema:
+            error_code = "schema_error"
+            hint_parts: list[str] = []
+            if "相近列名建议" not in detail:
+                cols = _extract_tool_columns(request, detail)
+                missing_key = _extract_missing_column_name(exc)
+                if cols:
+                    matches = (
+                        difflib.get_close_matches(missing_key, cols, n=3, cutoff=0.45)
+                        if missing_key
+                        else []
+                    )
+                    if matches:
+                        hint_parts.append(f"相近列名建议: {matches}")
+                    if "可用列" not in detail:
+                        hint_parts.append(f"可用列前 20 个: {cols[:20]}")
+            extra = f"（{'；'.join(hint_parts)}）" if hint_parts else ""
+            content = (
+                f"工具执行失败：{detail}{extra}。"
+                "请核对并更正列名后直接重试，无需修改原始数据。"
+            )
+        elif _is_recoverable_format_error(detail):
+            error_code = "format_error"
+            content = (
                 f"工具执行失败：{detail}。"
                 "如果原因与列类型、日期或数值格式有关，请先调用 repair_data_format，"
                 "再用修正后的列名和参数重试；如果是业务数据异常，不要擅自修改。"
-            ),
-            tool_call_id=request.tool_call["id"],
+            )
+        elif tool_name == "run_python_code" or "行出错" in detail or "沙箱" in detail:
+            error_code = "sandbox_error"
+            content = (
+                f"沙箱代码执行失败：{detail}。"
+                "请根据报错行号与异常原因修正 Python 代码后重试。"
+            )
+        else:
+            error_code = "tool_error"
+            content = (
+                f"工具执行失败：{detail}。"
+                "请检查参数或换用其他可用工具后重试；如果是业务数据异常，不要擅自修改。"
+            )
+
+        return ToolMessage(
+            content=content,
+            tool_call_id=tool_call["id"],
             additional_kwargs={"error_code": error_code},
         )

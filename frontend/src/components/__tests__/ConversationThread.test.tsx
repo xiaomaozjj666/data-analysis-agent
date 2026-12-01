@@ -204,4 +204,26 @@ describe("ConversationThread", () => {
     });
     expect(screen.getByText("第二段")).toBeInTheDocument();
   });
+
+  it("渲染上下文追问推荐胶囊：提供 onSelectFollowup 时直发，否则填入输入框，运行中隐藏", () => {
+    const onSelectFollowup = vi.fn();
+    const suggestions = ["按渠道拆解华东下滑原因", "核查高离群订单明细"];
+    const { rerender, props } = renderThread({
+      suggestedFollowups: suggestions,
+      onSelectFollowup,
+    });
+
+    expect(screen.getByText("猜你想继续追问")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "按渠道拆解华东下滑原因" }));
+    expect(onSelectFollowup).toHaveBeenCalledWith("按渠道拆解华东下滑原因");
+
+    // 未传 onSelectFollowup 时填入输入框
+    rerender(<ConversationThread {...props} suggestedFollowups={suggestions} onSelectFollowup={undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "核查高离群订单明细" }));
+    expect(props.onInputChange).toHaveBeenCalledWith("核查高离群订单明细");
+
+    // 运行中隐藏推荐胶囊
+    rerender(<ConversationThread {...props} suggestedFollowups={suggestions} running />);
+    expect(screen.queryByText("猜你想继续追问")).toBeNull();
+  });
 });

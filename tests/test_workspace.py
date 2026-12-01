@@ -1183,3 +1183,171 @@ def test_repair_format_skips_empty_date_column(tmp_path):
     workspace.dataframe = pd.DataFrame({"date_col": [None, None], "v": [1, 2]})
     result = workspace.repair_format()
     assert result["changed"] is False
+
+
+def test_column_summary_numeric_categorical_roles_and_edges(tmp_path):
+    """即时列画像应覆盖数值分布/直方图/偏态/离群、分类高频值、语义角色与边界列。"""
+    import numpy as np
+
+    from data_agent.workspace import _column_summary
+
+    workspace = DataWorkspace(tmp_path / "runs", session_id="col_profiler")
+    n = 30
+    values = [10.0, 12.0, 14.0, 16.0, 18.0] * 5 + [11.0, 13.0, 15.0, 17.0, 500.0]
+    workspace.dataframe = pd.DataFrame(
+        {
+            "order_id": list(range(1, n + 1)),
+            "sales": values,
+            "region": ["East"] * 12 + ["West"] * 8 + ["North"] * 5 + ["South"] * 3 + ["A", "B"],
+            "flag": [True, False] * (n // 2),
+            "const_col": [42] * n,
+            "all_null": [None] * n,
+            "order_date": pd.date_range("2025-01-01", periods=n, freq="D"),
+            "date_str": [f"2025-01-{i:02d}" for i in range(1, n + 1)],
+            "email": [f"user{i}@example.com" for i in range(n)],
+            "long_text": ["x" * 80] * n,
+        }
+    )
+    profile = workspace.profile()
+    by_name = {c["name"]: c for c in profile["column_info"]}
+
+    sales = by_name["sales"]
+    assert sales["role"] == "numeric"
+    assert sales["min"] == 10.0
+    assert sales["max"] == 500.0
+    assert sales["mean"] > 20.0
+    assert sales["median"] == 14.0
+    assert sales["skew"] > 1.5
+    assert sales["outlier_pct"] > 0
+    assert len(sales["histogram"]) == 10
+    assert sum(sales["histogram"]) == n
+
+    region = by_name["region"]
+    assert region["role"] == "categorical"
+    assert len(region["top_values"]) == 5
+    assert region["top_values"][0] == {"value": "East", "count": 12}
+
+    assert by_name["order_id"]["role"] == "id"
+    assert by_name["const_col"]["role"] == "constant"
+    assert "histogram" not in by_name["const_col"]
+    assert by_name["all_null"]["role"] == "constant"
+    assert by_name["order_date"]["role"] == "datetime"
+    assert by_name["date_str"]["role"] == "datetime"
+    assert by_name["flag"]["role"] == "categorical"
+    # 邮箱/敏感列 top_values 必须脱敏
+    assert all("@example.com" not in item["value"] for item in by_name["email"]["top_values"])
+    # 超长文本截断
+    assert len(by_name["long_text"]["top_values"][0]["value"]) <= 60
+
+    # 1 行边界
+    single = _column_summary(pd.Series([12.5], name="amount"), 1)
+    assert single["role"] == "constant"
+    assert single["min"] == 12.5
+    assert single["std"] == 0.0
+    assert "histogram" not in single
+
+    # 含无穷大值不会崩溃
+    inf_summary = _column_summary(pd.Series([1.0, np.inf, -np.inf, 2.0], name="inf_col"), 4)
+    assert inf_summary["min"] == 1.0
+    assert inf_summary["max"] == 2.0
+
+
+def test_column_summary_caps_wide_tables_and_handles_200k_fast(tmp_path):
+    """60 列上限与 20 万行采样性能（_column_summary 耗时 < 200ms 且直方图和匹配 5 万采样）。"""
+    import time
+
+    import numpy as np
+
+    from data_agent.workspace import _PROFILE_SAMPLE_MAX_ROWS, _column_summary
+
+    # 65 列宽表：前 60 列带扩展统计，后 5 列只带基础 role/cardinality_ratio
+    wide_ws = DataWorkspace(tmp_path / "runs", session_id="wide_65")
+    wide_ws.dataframe = pd.DataFrame({f"c{i}": [1, 2, 3, 4] for i in range(65)})
+    wide_profile = wide_ws.profile()
+    assert "histogram" in wide_profile["column_info"][0]
+    assert "histogram" not in wide_profile["column_info"][62]
+    assert wide_profile["column_info"][62]["role"] == "numeric"
+
+    # 20 万行性能与确定性采样校验
+    rng = np.random.default_rng(7)
+    big_num = pd.Series(rng.normal(100, 15, size=200_000), name="metric")
+    big_cat = pd.Series(rng.choice(["A", "B", "C", "D"], size=200_000), name="cat")
+    started = time.perf_counter()
+    num_summary = _column_summary(big_num, 200_000)
+    cat_summary = _column_summary(big_cat, 200_000)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    assert elapsed_ms < 200, f"200k _column_summary took {elapsed_ms:.1f}ms"
+    assert len(num_summary["histogram"]) == 10
+    assert sum(num_summary["histogram"]) == _PROFILE_SAMPLE_MAX_ROWS
+    assert len(cat_summary["top_values"]) == 4
+
+
+def test_session_payload_redacts_pii_and_scopes_rls_in_column_info(tmp_path):
+    """audit_policy 生效时，_session_payload 必须脱敏 PII 列统计并按 RLS 收敛分布，不污染缓存。"""
+    from data_agent._registry_payloads import _session_payload
+    from data_agent.audit_policy import save_policy
+    from data_agent.registry import SessionRecord
+
+    ws = DataWorkspace(tmp_path / "runs", session_id="pii_profile")
+    ws.dataframe = pd.DataFrame(
+        {
+            "region": ["East", "East", "West"],
+            "vip_tag": ["SECRET_A", "SECRET_A", "SECRET_B"],
+            "phone_num": [13800001111, 13800002222, 13900003333],
+            "sales": [100.0, 200.0, 9999.0],
+        }
+    )
+    save_policy(
+        ws.root,
+        {
+            "principal_id": "u_east",
+            "claims": {"region": "East"},
+            "pii_columns": ["vip_tag", "phone_num"],
+            "rls": {"column": "region", "claim": "region"},
+        },
+    )
+    record = SessionRecord(ws)
+    payload = _session_payload("pii_profile", record)
+    by_name = {c["name"]: c for c in payload["profile"]["column_info"]}
+
+    # PII 文本列 top_values 不暴露原值
+    assert all(item["value"] == "[已脱敏]" for item in by_name["vip_tag"]["top_values"])
+    # PII 数值列统计量被移除，防止泄露原始手机号
+    assert "min" not in by_name["phone_num"]
+    assert "histogram" not in by_name["phone_num"]
+    # RLS 生效：region top_values 仅包含 East，sales max 不含 West 的 9999
+    assert [item["value"] for item in by_name["region"]["top_values"]] == ["East"]
+    assert by_name["sales"]["max"] == 200.0
+    # workspace 内部缓存未被原地污染
+    raw_by_name = {c["name"]: c for c in ws.profile(sample_rows=8)["column_info"]}
+    assert raw_by_name["sales"]["max"] == 9999.0
+
+
+def test_plan_compact_profile_strips_histogram_bins():
+    """plan.py 序列化提示词前必须剥离 raw histogram，保留 min/max/median/skew/outlier_pct/role。"""
+    from data_agent.nodes.plan import _compact_profile_for_prompt
+
+    raw = {
+        "rows": 100,
+        "column_info": [
+            {
+                "name": "sales",
+                "dtype": "float64",
+                "min": 1.0,
+                "max": 99.0,
+                "median": 50.0,
+                "skew": 1.8,
+                "outlier_pct": 2.0,
+                "role": "numeric",
+                "histogram": [10] * 10,
+            }
+        ],
+    }
+    compact = _compact_profile_for_prompt(raw)
+    col = compact["column_info"][0]
+    assert "histogram" not in col
+    assert col["min"] == 1.0
+    assert col["skew"] == 1.8
+    assert col["role"] == "numeric"
+    # 原对象未被就地修改
+    assert "histogram" in raw["column_info"][0]

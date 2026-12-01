@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { describe, expect, it, vi } from "vitest";
 
-import { markdownComponents, ReasoningBlock, REMARK_PLUGINS, UsageChip } from "../ReportParts";
+import { estimateTokenCost, markdownComponents, ReasoningBlock, REMARK_PLUGINS, UsageChip } from "../ReportParts";
 
 type ComponentFn = (props: Record<string, unknown>) => ReactNode;
 
@@ -51,6 +51,21 @@ describe("UsageChip", () => {
     const { container } = render(<UsageChip usage={{ prompt_tokens: 10, completion_tokens: 0, total_tokens: 10 }} />);
     expect(container.textContent).toContain("共");
     expect(container.textContent).not.toContain("输出");
+  });
+
+  it("已知模型显示明确标注「估算」的费用标签与 tooltip，未知/自定义模型干净省略", () => {
+    const usage = { prompt_tokens: 10000, completion_tokens: 5000, total_tokens: 15000 };
+    expect(estimateTokenCost(usage, "deepseek-chat")?.formatted).toBe("$0.0049");
+    expect(estimateTokenCost(usage, "gpt-4.1-mini")?.formatted).toBe("$0.012");
+    expect(estimateTokenCost(usage, "ollama/qwen2.5")).toBeNull();
+
+    const { container, rerender } = render(<UsageChip usage={usage} model="deepseek-chat" />);
+    expect(container.textContent).toContain("≈ $0.0049 估算");
+    const chip = container.querySelector(".usage-chip")!;
+    expect(chip.getAttribute("title")).toContain("deepseek-chat");
+
+    rerender(<UsageChip usage={usage} model="custom-local-llm" />);
+    expect(container.querySelector(".usage-cost")).toBeNull();
   });
 });
 

@@ -382,4 +382,58 @@ describe("useChatRunner 追问流", () => {
     expect(useChatStore.getState().followUps[1].content).toBe("重发回答");
     vi.unstubAllGlobals();
   });
+
+  it("追问工具事件完整保留 input_preview / output_preview / error 状态并刷新 suggested_followups", async () => {
+    useAnalysisStore.setState({
+      running: false,
+      task: "",
+      result: {
+        response: "主报告",
+        artifacts: [],
+        plan: [],
+        completed_steps: [],
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
+    sseMock.consumeSSEStream.mockImplementation(async (_response, handlers) => {
+      handlers.tool_call({
+        call_id: "c-err",
+        name: "run_python_code",
+        input_preview: '{"code": "result = df[\\"bad\\"]"}',
+        started_at: 100,
+      });
+      handlers.tool_result({
+        call_id: "c-err",
+        status: "error",
+        error_code: "schema_error",
+        output_preview: "KeyError: 'bad'",
+        duration_ms: 88,
+      });
+      handlers.chat_done({
+        response: "已修正列名。",
+        suggested_followups: ["按区域细分对比"],
+      });
+    });
+
+    const { result } = renderHook(() => useChatRunner());
+    await act(async () => {
+      await result.current.startFollowUp("算一下异常率");
+    });
+
+    const assistant = useChatStore.getState().followUps[1];
+    expect(assistant.tools).toEqual([
+      {
+        call_id: "c-err",
+        name: "run_python_code",
+        input_preview: '{"code": "result = df[\\"bad\\"]"}',
+        output_preview: "KeyError: 'bad'",
+        status: "error",
+        error_code: "schema_error",
+        started_at: 100,
+        duration_ms: 88,
+      },
+    ]);
+    expect(useAnalysisStore.getState().result?.suggested_followups).toEqual(["按区域细分对比"]);
+    vi.unstubAllGlobals();
+  });
 });

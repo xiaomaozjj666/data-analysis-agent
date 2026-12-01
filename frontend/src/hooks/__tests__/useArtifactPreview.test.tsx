@@ -355,10 +355,10 @@ describe("useArtifactPreview 图表运行时错误与缓存", () => {
     expect(init.headers).not.toHaveProperty("If-None-Match");
   });
 
-  it("已含 chart-error / chart-theme-bridge 标记的历史 HTML 不会被重复注入", async () => {
+  it("已含 chart-error / chart-theme-bridge / chart-click-bridge 标记的历史 HTML 不会被重复注入", async () => {
     const prepared = VALID_HTML.replace(
       "<head>",
-      "<head><script>/*chart-error*/</script><script>/*chart-theme-bridge*/</script>",
+      "<head><script>/*chart-error*/</script><script>/*chart-theme-bridge*/</script><script>/*chart-click-bridge*/</script>",
     );
     vi.stubGlobal("fetch", vi.fn(async () => htmlResponse({ text: prepared, etag: null })));
     const { result } = renderHook(() => useArtifactPreview());

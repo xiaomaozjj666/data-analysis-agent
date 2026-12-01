@@ -160,4 +160,45 @@ describe("PlanPanel", () => {
     fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
     expect(onApprovePlan).not.toHaveBeenCalled();
   });
+
+  it("渲染阶段耗时摘要（支持折叠）以及工具瀑布条与重试恢复徽标", () => {
+    const tools: ToolTraceItemType[] = [
+      {
+        call_id: "t1",
+        name: "run_python_code",
+        status: "error",
+        duration_ms: 500,
+        output_preview: "KeyError",
+      },
+      {
+        call_id: "t2",
+        name: "run_python_code",
+        status: "done",
+        duration_ms: 1000,
+        output_preview: '{"ok": true}',
+      },
+    ];
+    const { container } = renderPanel({
+      plan: PLAN,
+      toolTrace: tools,
+      phaseTimings: { plan_analysis: 2100, execute_step: 14300, finalize: 4800 },
+    });
+
+    expect(screen.getByText("阶段耗时")).toBeInTheDocument();
+    expect(container.textContent).toContain("规划 2.1s");
+    expect(container.textContent).toContain("执行 14.3s");
+    expect(container.textContent).toContain("汇总 4.8s");
+
+    // 折叠与展开阶段耗时
+    fireEvent.click(screen.getByRole("button", { name: /阶段耗时/ }));
+    expect(container.querySelector(".phase-timings-summary")).toBeNull();
+
+    // 瀑布条与失败/重试后恢复徽标
+    expect(screen.getByText("失败")).toBeInTheDocument();
+    expect(screen.getByText("重试后恢复")).toBeInTheDocument();
+    const bars = container.querySelectorAll<HTMLElement>(".tool-waterfall-bar");
+    expect(bars).toHaveLength(2);
+    expect(bars[0].style.width).toBe("50%");
+    expect(bars[1].style.width).toBe("100%");
+  });
 });

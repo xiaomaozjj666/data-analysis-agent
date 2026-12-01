@@ -107,7 +107,12 @@ def execute_step(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, An
             "rows": state.get("dataset_profile", {}).get("rows"),
             "columns": state.get("dataset_profile", {}).get("columns"),
             "column_brief": [
-                {"name": col["name"], "dtype": col.get("dtype"), "unique": col.get("unique")}
+                {
+                    "name": col["name"],
+                    "dtype": col.get("dtype"),
+                    "unique": col.get("unique"),
+                    **({"role": col["role"]} if col.get("role") else {}),
+                }
                 for col in state.get("dataset_profile", {}).get("column_info", [])[:20]
             ],
         },

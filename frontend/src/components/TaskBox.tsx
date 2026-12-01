@@ -1,9 +1,11 @@
 import { useRef, type RefObject } from "react";
-import { KeyRound, ListChecks, LoaderCircle, Play, Square } from "lucide-react";
+import { KeyRound, ListChecks, LoaderCircle, Play, Sparkles, Square } from "lucide-react";
 import ClickSpark from "./rb/ClickSpark";
 import StarBorder from "./rb/StarBorder";
+import { useI18n } from "../i18n";
 import { formatDuration } from "../utils/format";
 import { presets } from "../constants";
+import type { SuggestedTask } from "../types";
 
 interface TaskBoxProps {
   task: string;
@@ -16,6 +18,7 @@ interface TaskBoxProps {
   hasSession: boolean;
   currentNodeTitle: string;
   elapsedSeconds: number | null;
+  suggestedTasks?: SuggestedTask[] | null;
   onTaskChange: (value: string) => void;
   // 运行分析（无参调用：使用 store 中当前 task）
   onRun: () => void;
@@ -31,12 +34,18 @@ interface TaskBoxProps {
 // Enter 换行、⌘/Ctrl+Enter 先生成计划。
 export default function TaskBox({
   task, running, stopping, awaitingApproval, configured, hasSession,
-  currentNodeTitle, elapsedSeconds,
+  currentNodeTitle, elapsedSeconds, suggestedTasks,
   onTaskChange, onRun, onRunPlanReview, onStop, onFocusPlan, onOpenSettings, taskInputRef,
 }: TaskBoxProps) {
+  const { t } = useI18n();
   // 点击预设时先填入任务文本，下一帧把焦点送回输入框（preset 按钮被
   // 点击后焦点还在按钮上，直接 focus 会被 React 重渲染吞掉）
   const presetFocusTimer = useRef<number | null>(null);
+  const fillTaskAndFocus = (nextTask: string) => {
+    onTaskChange(nextTask);
+    if (presetFocusTimer.current !== null) window.clearTimeout(presetFocusTimer.current);
+    presetFocusTimer.current = window.setTimeout(() => taskInputRef.current?.focus(), 0);
+  };
   return (
     <div className={`task-box ${running ? "is-running" : ""} ${awaitingApproval ? "is-awaiting" : ""}`}>
       <div className="task-heading">
@@ -84,11 +93,7 @@ export default function TaskBox({
             <button type="button"
               key={title}
               title={configured ? detail : "请先配置 API Key"}
-              onClick={() => {
-                onTaskChange(presetTask);
-                if (presetFocusTimer.current !== null) window.clearTimeout(presetFocusTimer.current);
-                presetFocusTimer.current = window.setTimeout(() => taskInputRef.current?.focus(), 0);
-              }}
+              onClick={() => fillTaskAndFocus(presetTask)}
               disabled={running || !configured}
             >
               <Icon size={14} />{title}
@@ -118,6 +123,28 @@ export default function TaskBox({
           )}
         </div>
       </div>
+      {suggestedTasks && suggestedTasks.length > 0 && (
+        <div className="suggested-task-row" aria-label={t("suggest.starterLabel")}>
+          <span className="suggested-task-label">
+            <Sparkles size={12} aria-hidden="true" />
+            {t("suggest.starterLabel")}
+          </span>
+          <div className="suggested-task-chips">
+            {suggestedTasks.slice(0, 4).map((item) => (
+              <button
+                key={item.title}
+                type="button"
+                className="suggested-task-chip"
+                title={item.detail || item.task}
+                disabled={running}
+                onClick={() => fillTaskAndFocus(item.task)}
+              >
+                {item.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {!configured && onOpenSettings && (
         <div className="task-unconfigured-bar" role="status">
           <span>

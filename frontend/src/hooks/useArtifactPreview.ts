@@ -19,6 +19,34 @@ export function buildChartEditPayload(
   return payload;
 }
 
+// 图表点击追问桥接（Plotly + ECharts）：幂等注入到预览 HTML，使新图表与历史/演示图表
+// 点击任意数据点时均能向父页面回传 {type:'chart-point-click', series, name, value}。
+export function injectChartClickBridge(html: string): string {
+  if (html.includes("chart-click-bridge")) return html;
+  const bridge =
+    "<script>/*chart-click-bridge*/(function(){" +
+    "var tries=0;" +
+    "function send(s,n,v){try{var val=Array.isArray(v)?v.join(', '):v;" +
+    "parent.postMessage({type:'chart-point-click',series:s==null?'':String(s),name:n==null?'':String(n),value:val==null?'':String(val)},'*');" +
+    "}catch(_){}}" +
+    "function bind(){tries++;var bound=false;" +
+    "var ec=window.__echartsInstance;" +
+    "if(ec&&typeof ec.on==='function'&&!ec.__daaClickBound){ec.__daaClickBound=true;bound=true;" +
+    "ec.on('click',function(p){if(p)send(p.seriesName||'',p.name!=null?p.name:'',p.value);});}" +
+    "var gds=document.querySelectorAll('.plotly-graph-div');" +
+    "for(var i=0;i<gds.length;i++){var gd=gds[i];" +
+    "if(gd&&typeof gd.on==='function'&&!gd.__daaClickBound){gd.__daaClickBound=true;bound=true;" +
+    "gd.on('plotly_click',function(d){var pt=d&&d.points&&d.points[0];if(!pt)return;" +
+    "send(pt.data&&pt.data.name,pt.label!=null?pt.label:(pt.x!=null?pt.x:''),pt.y!=null?pt.y:(pt.value!=null?pt.value:(pt.z!=null?pt.z:'')));});}}" +
+    "if(!bound&&tries<25){setTimeout(bind,160);}}" +
+    "if(document.readyState!=='loading'){setTimeout(bind,80);}else{document.addEventListener('DOMContentLoaded',function(){setTimeout(bind,80);});}" +
+    "})();</" + "script>";
+  if (/<head>/i.test(html)) {
+    return html.replace(/<head>/i, "<head>" + bridge);
+  }
+  return bridge + html;
+}
+
 export interface UseArtifactPreviewResult {
   openArtifactPreview: (item: Artifact) => Promise<void>;
   closeArtifactPreview: () => void;
@@ -148,9 +176,9 @@ function useArtifactPreview(): UseArtifactPreviewResult {
     return html.replace(/<head>/i, "<head>" + bridge);
   }, []);
 
-  // 组合注入：错误上报 + 主题桥接，两者都幂等（含标记防重复注入）。
+  // 组合注入：错误上报 + 主题桥接 + 点击追问桥接，均幂等（含标记防重复注入）。
   const prepareHtml = useCallback(
-    (html: string): string => withThemeBridge(withChartErrorReporter(html)),
+    (html: string): string => injectChartClickBridge(withThemeBridge(withChartErrorReporter(html))),
     [withThemeBridge, withChartErrorReporter],
   );
 

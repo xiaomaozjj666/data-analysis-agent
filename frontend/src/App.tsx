@@ -87,6 +87,7 @@ const ConversationThread = React.lazy(() => import("./components/ConversationThr
 const ArtifactCenter = React.lazy(() => import("./components/ArtifactCenter"));
 const PlanPanel = React.lazy(() => import("./components/PlanPanel"));
 const CommentsPanel = React.lazy(() => import("./components/CommentsPanel"));
+const SqlExplorer = React.lazy(() => import("./components/SqlExplorer"));
 const LANGSMITH_STATUS = {
   configured: { label: "追踪已配置", dot: "online" },
   missing_key: { label: "未配置（可选）", dot: "" },
@@ -1216,6 +1217,41 @@ function App() {
     [session, running, completed, plan, startAnalysis],
   );
 
+  const [dataViewMode, setDataViewMode] = useState<"preview" | "sql">("preview");
+
+  const handleAskColumn = useCallback(
+    (columnName: string) => {
+      setTask(t("profiler.askColumnPrompt", { column: columnName }));
+      setActiveTab("analysis");
+      window.setTimeout(() => taskInput.current?.focus(), 0);
+    },
+    [setTask, setActiveTab, t],
+  );
+
+  const handleAskAiWithSql = useCallback(
+    (sqlText: string) => {
+      setTask(t("sql.askAiPrompt", { sql: sqlText }));
+      setActiveTab("analysis");
+      window.setTimeout(() => taskInput.current?.focus(), 0);
+    },
+    [setTask, setActiveTab, t],
+  );
+
+  const handleAskAboutChart = useCallback(
+    (prompt: string) => {
+      artifactPreview.closeArtifactPreview();
+      setActiveTab("analysis");
+      if (result) {
+        setFollowUpInput(prompt);
+        window.setTimeout(() => followUpInputRef.current?.focus(), 0);
+      } else {
+        setTask(prompt);
+        window.setTimeout(() => taskInput.current?.focus(), 0);
+      }
+    },
+    [artifactPreview, setActiveTab, result, setFollowUpInput, followUpInputRef, setTask],
+  );
+
   const profile = (session?.profile || null) as
     | (DatasetProfile & {
         rows?: number;
@@ -1751,6 +1787,7 @@ function App() {
                 hasSession={!!session}
                 currentNodeTitle={currentNodeTitle}
                 elapsedSeconds={elapsedSeconds}
+                suggestedTasks={session.suggested_tasks}
                 onTaskChange={setTask}
                 onRun={() => startAnalysis()}
                 onRunPlanReview={() => startAnalysis(task, null, true)}
@@ -1833,6 +1870,7 @@ function App() {
                           onReplay={replayLastAnalysis}
                           replayBusy={replayBusy}
                           onAuditReport={sendReportToAudit}
+                          model={settings?.model}
                         />
                       </Suspense>
                       <Suspense fallback={<LazyFallback />}>
@@ -1849,12 +1887,25 @@ function App() {
                           onEditMessage={handleEditFollowUp}
                           theme={theme}
                           inputRef={followUpInputRef}
+                          suggestedFollowups={
+                            result?.suggested_followups ??
+                            session?.last_result?.suggested_followups
+                          }
+                          onSelectFollowup={(question) => {
+                            if (settings?.configured && !running && !chatRunning) {
+                              void startFollowUp(question);
+                            } else {
+                              setFollowUpInput(question);
+                              window.setTimeout(() => followUpInputRef.current?.focus(), 0);
+                            }
+                          }}
+                          model={settings?.model}
                         />
                       </Suspense>
                     </>
                   ) : (
                     <Reveal>
-                      <DatasetOverview profile={profile} />
+                      <DatasetOverview profile={profile} onAskColumn={handleAskColumn} />
                     </Reveal>
                   )}
                 </section>
@@ -1878,6 +1929,9 @@ function App() {
                         ? toolTrace
                         : session?.kernel?.tool_trace ?? []
                     }
+                    phaseTimings={
+                      result?.phase_timings ?? session?.kernel?.phase_timings ?? null
+                    }
                     awaitingApproval={awaitingApproval}
                     pendingObjective={pendingObjective}
                     stepProgress={stepProgress}
@@ -1900,13 +1954,43 @@ function App() {
               >
                 <div className="section-title">
                   <div>
-                    <span className="section-kicker">{t("shell.dataPreview")}</span>
-                    <h2>{t("shell.rawRecords")}</h2>
+                    <span className="section-kicker">
+                      {dataViewMode === "sql" ? t("sql.kicker") : t("shell.dataPreview")}
+                    </span>
+                    <h2>{dataViewMode === "sql" ? t("sql.title") : t("shell.rawRecords")}</h2>
                   </div>
-                  <small>{t("shell.first100")}</small>
+                  <div className="data-mode-switch" role="tablist" aria-label={t("tabs.data")}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dataViewMode === "preview"}
+                      className={dataViewMode === "preview" ? "is-active" : ""}
+                      onClick={() => setDataViewMode("preview")}
+                    >
+                      {t("sql.modePreview")}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dataViewMode === "sql"}
+                      className={dataViewMode === "sql" ? "is-active" : ""}
+                      onClick={() => setDataViewMode("sql")}
+                    >
+                      {t("sql.modeExplorer")}
+                    </button>
+                  </div>
                 </div>
                 <Suspense fallback={<LazyFallback />}>
-                  <DataTable rows={session.preview} />
+                  {dataViewMode === "sql" ? (
+                    <SqlExplorer
+                      key={session.id}
+                      sessionId={session.id}
+                      columnInfo={columnInfo}
+                      onAskAiWithSql={handleAskAiWithSql}
+                    />
+                  ) : (
+                    <DataTable rows={session.preview} columnInfo={columnInfo} />
+                  )}
                 </Suspense>
               </section>
             )}
@@ -1971,6 +2055,7 @@ function App() {
             theme={theme}
             setTheme={setTheme}
             onDownload={downloadArtifact}
+            onAskAboutChart={handleAskAboutChart}
           />
         </Suspense>
       )}

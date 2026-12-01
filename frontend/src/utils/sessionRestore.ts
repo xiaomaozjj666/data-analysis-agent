@@ -32,6 +32,7 @@ export function restoreCompletedAnalysis(latest: Session, setters: SessionRestor
       dataset_profile: savedResult.dataset_profile || latest.profile,
       plan: savedResult.plan || [],
       completed_steps: savedResult.completed_steps || [],
+      suggested_followups: savedResult.suggested_followups,
     });
     setPlan(savedResult.plan || []);
     setCompleted(savedResult.completed_steps || []);

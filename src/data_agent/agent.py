@@ -290,6 +290,7 @@ class DataAnalysisAgent:
         # （其用量通过 AnalysisResult 返回）。
         self._last_usage: dict[str, int] | None = None
         self._last_reasoning: str = ""
+        self._last_suggested_followups: list[str] = []
         #: 本轮分析的开始时刻（monotonic），供墙钟预算判断使用；None 表示未在跑。
         self._run_started_at: float | None = None
 
@@ -405,6 +406,7 @@ class DataAnalysisAgent:
             completed_steps=result.get("completed_steps", []),
             usage=result.get("usage"),
             reasoning=result.get("reasoning", ""),
+            suggested_followups=list(result.get("suggested_followups") or []),
         )
 
     def stream(
@@ -519,4 +521,12 @@ class DataAnalysisAgent:
             key: max(0, usage_after[key] - usage_before[key]) for key in usage_after
         }
         self._last_reasoning = "".join(reasoning_buffer)
+        from data_agent.suggestions import policy_pii_columns, suggest_followups
+
+        self._last_suggested_followups = suggest_followups(
+            response_text,
+            profile=self.workspace.profile(sample_rows=5),
+            artifacts=new_artifacts,
+            pii_columns=policy_pii_columns(self.workspace.root),
+        )
         return response_text, new_artifacts

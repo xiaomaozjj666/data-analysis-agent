@@ -67,13 +67,13 @@ export interface SSEEventPayload {
   finalize: Record<string, never>;
   report_chunk: { chunk?: string };
   tool_call: { call_id: string; name: string; input_preview?: string; started_at?: number };
-  tool_result: { call_id: string; output_preview?: string; duration_ms?: number };
+  tool_result: { call_id: string; output_preview?: string; duration_ms?: number; status?: "done" | "error"; error_code?: string };
   complete: AnalysisResult;
   cancelled: { message?: string };
   error: { message?: string };
   heartbeat: Record<string, never>;
   chat_chunk: { chunk?: string };
-  chat_done: { response?: string; reasoning?: string; usage?: TokenUsage; artifacts?: Artifact[] };
+  chat_done: { response?: string; reasoning?: string; usage?: TokenUsage; artifacts?: Artifact[]; suggested_followups?: string[] };
 }
 
 // 事件处理器映射：每个事件名对应一个可选 handler，data 类型由 SSEEventPayload 推导。

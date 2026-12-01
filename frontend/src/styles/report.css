@@ -280,3 +280,4 @@ code.inline-code {
 .export-item:hover { background: var(--accent-subtle); color: var(--accent-fg); }
 .export-item svg { flex-shrink: 0; color: var(--fg-muted); }
 .export-item:hover svg { color: var(--accent-fg); }
+.usage-cost { color: var(--fg-subtle); font-weight: 500; }

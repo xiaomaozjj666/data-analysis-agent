@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import csv as _csv
 import logging
+import math
 import os
 import re
 import shutil
@@ -29,6 +30,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
 import pandas as pd
 
 from data_agent._workspace_bundles import (
@@ -46,7 +48,7 @@ from data_agent._workspace_bundles import (
     shared_bundle_path,
     warm_bundles,  # noqa: F401
 )
-from data_agent.privacy import mask_sample_records
+from data_agent.privacy import mask_cell, mask_sample_records
 from data_agent.serialization import to_jsonable
 from data_agent.sqlite_source import SQLITE_EXTENSIONS, read_default_table
 
@@ -108,6 +110,156 @@ _CSV_ENCODING_CANDIDATES = ("utf-8-sig", "utf-8", "gb18030")
 #: nunique / duplicated 保持全量——它们是 C 层哈希实现且图表语义防护
 #: （标识符列/常量列判定）依赖精确的 unique 计数，不能采样。
 _PROFILE_DEEP_MEMORY_MAX_CELLS = 5_000_000
+
+#: 仅对前 N 列计算分布直方图 / 高频值等扩展画像，避免超宽表拖慢上传响应。
+_PROFILE_SUMMARY_MAX_COLS = 60
+
+#: 超过该行数时，直方图 / 分位数 / 偏态 / 高频值基于确定性 5 万行采样计算，
+#: 保证 20 万行大表扩展画像仍控制在 <200ms 内；缺失数与唯一值仍保持全表精确。
+_PROFILE_SAMPLE_MAX_ROWS = 50_000
+_HISTOGRAM_BINS = 10
+_TOP_VALUES_LIMIT = 5
+_TOP_VALUE_MAX_CHARS = 60
+_ID_COLUMN_RE = re.compile(r"(^|_)id$|uuid|order_?no|编号|单号|流水号|序号", re.IGNORECASE)
+_DATE_STRING_RE = re.compile(
+    r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?)?$"
+)
+
+
+def _round_finite(value: float, digits: int = 4) -> float | None:
+    if not math.isfinite(value):
+        return None
+    return round(float(value), digits)
+
+
+def _looks_like_date_strings(series: pd.Series) -> bool:
+    sample = series.dropna().head(20)
+    if sample.empty:
+        return False
+    texts = [str(item).strip() for item in sample]
+    return all(bool(_DATE_STRING_RE.match(text)) for text in texts)
+
+
+def _detect_column_role(
+    series: pd.Series,
+    non_null: int,
+    unique_count: int,
+    cardinality_ratio: float,
+) -> str:
+    """将列归类为 id / constant / numeric / datetime / categorical 五种语义角色。"""
+    if non_null == 0 or unique_count <= 1:
+        return "constant"
+    if pd.api.types.is_datetime64_any_dtype(series) or isinstance(series.dtype, pd.PeriodDtype):
+        return "datetime"
+    if pd.api.types.is_bool_dtype(series):
+        return "categorical"
+    col_name = str(series.name or "")
+    if pd.api.types.is_numeric_dtype(series):
+        if pd.api.types.is_integer_dtype(series) and non_null >= 5 and cardinality_ratio >= 0.95:
+            if _ID_COLUMN_RE.search(col_name):
+                return "id"
+            if (
+                cardinality_ratio == 1.0
+                and non_null >= 20
+                and bool(series.dropna().is_monotonic_increasing)
+            ):
+                return "id"
+        return "numeric"
+    if _looks_like_date_strings(series):
+        return "datetime"
+    if non_null >= 5 and cardinality_ratio >= 0.95:
+        if _ID_COLUMN_RE.search(col_name) or (cardinality_ratio >= 0.98 and non_null >= 20):
+            return "id"
+    return "categorical"
+
+
+def _column_summary(
+    series: pd.Series,
+    total_rows: int,
+    *,
+    unique_count: int | None = None,
+    missing_count: int | None = None,
+    sampled: pd.Series | None = None,
+) -> dict[str, Any]:
+    """计算单列即时画像：语义角色、基数比、数值分布/直方图或分类高频值。
+
+    对超过 50,000 行的列使用固定种子 (42) 采样计算直方图/分位数/偏态/高频值，
+    兼顾 20 万行大表延迟 (<200ms) 与确定性可复现。分类高频值通过 ``mask_cell``
+    做 PII 脱敏，避免原始手机号/邮箱/身份证进入 profile 或提示词。
+    """
+    missing = int(series.isna().sum()) if missing_count is None else int(missing_count)
+    unique = int(series.nunique(dropna=True)) if unique_count is None else int(unique_count)
+    non_null = max(int(total_rows) - missing, 0)
+    cardinality_ratio = round(unique / max(non_null, 1), 4)
+    role = _detect_column_role(series, non_null, unique, cardinality_ratio)
+
+    summary: dict[str, Any] = {
+        "cardinality_ratio": cardinality_ratio,
+        "role": role,
+    }
+
+    if sampled is not None:
+        work = sampled
+    elif len(series) > _PROFILE_SAMPLE_MAX_ROWS:
+        work = series.sample(n=_PROFILE_SAMPLE_MAX_ROWS, random_state=42)
+    else:
+        work = series
+
+    if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+        vals = pd.to_numeric(work, errors="coerce").to_numpy(dtype=np.float64, copy=False)
+        vals = vals[np.isfinite(vals)]
+        if vals.size > 0:
+            v_min = float(np.min(vals))
+            v_max = float(np.max(vals))
+            v_mean = float(np.mean(vals))
+            q25, v_median, q75 = (float(item) for item in np.percentile(vals, [25, 50, 75]))
+            v_std = float(np.std(vals, ddof=1)) if vals.size > 1 else 0.0
+            skew_val = 0.0
+            if vals.size >= 3 and v_std > 0:
+                centered = vals - v_mean
+                m2 = float(np.mean(centered * centered))
+                if m2 > 0:
+                    raw_skew = float(np.mean(centered**3)) / (m2**1.5)
+                    if math.isfinite(raw_skew):
+                        skew_val = round(raw_skew, 2)
+            iqr = q75 - q25
+            if iqr > 0:
+                lower = q25 - 3.0 * iqr
+                upper = q75 + 3.0 * iqr
+                outliers = int(np.sum((vals < lower) | (vals > upper)))
+                outlier_pct = round(outliers / vals.size * 100.0, 2)
+            else:
+                outlier_pct = 0.0
+
+            for key, raw_num in (
+                ("min", v_min),
+                ("max", v_max),
+                ("mean", v_mean),
+                ("median", v_median),
+                ("std", v_std),
+            ):
+                rounded = _round_finite(raw_num, 4)
+                if rounded is not None:
+                    summary[key] = rounded
+            summary["skew"] = skew_val
+            summary["outlier_pct"] = outlier_pct
+            if v_max > v_min:
+                counts, _ = np.histogram(vals, bins=_HISTOGRAM_BINS)
+                summary["histogram"] = [int(c) for c in counts.tolist()]
+    else:
+        non_na = work.dropna()
+        if not non_na.empty:
+            counts = non_na.value_counts().head(_TOP_VALUES_LIMIT)
+            col_name = str(series.name or "")
+            top_values: list[dict[str, Any]] = []
+            for raw_val, count in counts.items():
+                masked = str(mask_cell(col_name, raw_val))
+                if len(masked) > _TOP_VALUE_MAX_CHARS:
+                    masked = masked[: _TOP_VALUE_MAX_CHARS - 1] + "…"
+                top_values.append({"value": masked, "count": int(count)})
+            summary["top_values"] = top_values
+
+    return summary
 
 
 class DataWorkspace:
@@ -872,16 +1024,40 @@ class DataWorkspace:
         missing_values = list(missing)
         unique_values = list(unique)
         dtype_values = list(df.dtypes)
-        column_info = [
-            {
+        total_rows = len(df)
+        sample_df = (
+            df.sample(n=_PROFILE_SAMPLE_MAX_ROWS, random_state=42)
+            if total_rows > _PROFILE_SAMPLE_MAX_ROWS
+            else None
+        )
+        column_info: list[dict[str, Any]] = []
+        for i, column in enumerate(df.columns):
+            col_missing = int(missing_values[i])
+            col_unique = int(unique_values[i])
+            entry: dict[str, Any] = {
                 "name": str(column),
                 "dtype": str(dtype_values[i]),
-                "missing": int(missing_values[i]),
-                "missing_pct": round(float(missing_values[i] / max(len(df), 1) * 100), 2),
-                "unique": int(unique_values[i]),
+                "missing": col_missing,
+                "missing_pct": round(float(col_missing / max(total_rows, 1) * 100), 2),
+                "unique": col_unique,
             }
-            for i, column in enumerate(df.columns)
-        ]
+            series = df.iloc[:, i]
+            if i < _PROFILE_SUMMARY_MAX_COLS:
+                entry.update(
+                    _column_summary(
+                        series,
+                        total_rows,
+                        unique_count=col_unique,
+                        missing_count=col_missing,
+                        sampled=sample_df.iloc[:, i] if sample_df is not None else None,
+                    )
+                )
+            else:
+                non_null = max(total_rows - col_missing, 0)
+                cardinality_ratio = round(col_unique / max(non_null, 1), 4)
+                entry["cardinality_ratio"] = cardinality_ratio
+                entry["role"] = _detect_column_role(series, non_null, col_unique, cardinality_ratio)
+            column_info.append(entry)
         stats = {
             # 只给文件名：完整路径含服务器目录与本机用户名，且没有任何调用方读取它。
             "source": self.source_path.name if self.source_path else None,

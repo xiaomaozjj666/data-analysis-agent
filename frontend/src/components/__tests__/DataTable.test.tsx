@@ -86,4 +86,47 @@ describe("DataTable", () => {
     expect(emptyCells.length).toBeGreaterThan(0);
     expect(emptyCells[0].textContent).toBe("—");
   });
+
+  it("renders 2px completeness bar and stat tooltip when columnInfo is provided", () => {
+    const { container } = render(
+      <DataTable
+        rows={rows}
+        columnInfo={[
+          {
+            name: "sales",
+            dtype: "float64",
+            unique: 3,
+            missing: 0,
+            missing_pct: 0,
+            min: 320,
+            max: 1280.5,
+            mean: 830.17,
+          },
+          {
+            name: "quantity",
+            dtype: "float64",
+            unique: 2,
+            missing: 1,
+            missing_pct: 33.33,
+          },
+          {
+            name: "region",
+            dtype: "object",
+            unique: 3,
+            missing: 0,
+            missing_pct: 0,
+            top_values: [{ value: "华东", count: 1 }],
+          },
+        ]}
+      />,
+    );
+    const bars = container.querySelectorAll(".data-table-completeness-fill");
+    expect(bars.length).toBe(3);
+    expect(container.querySelector(".data-table-completeness-fill.is-bad")).toBeTruthy();
+    const salesTh = screen.getByText("sales").closest("th")!;
+    expect(salesTh.getAttribute("title")).toContain("完整度 100%");
+    expect(salesTh.getAttribute("title")).toContain("320 ~ 1,280.5");
+    const regionTh = screen.getByText("region").closest("th")!;
+    expect(regionTh.getAttribute("title")).toContain("Top: 华东");
+  });
 });

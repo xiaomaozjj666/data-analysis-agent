@@ -11,8 +11,55 @@ import remarkGfm from "remark-gfm";
 import AuthImage from "./AuthImage";
 import CodeBlock from "./CodeBlock";
 import { pickChartIcon } from "../constants";
+import { useI18n } from "../i18n";
 import { formatTokens } from "../utils/format";
 import type { Artifact, TokenUsage } from "../types";
+
+export interface EstimatedCost {
+  usd: number;
+  formatted: string;
+  modelLabel: string;
+}
+
+// 公开参考单价（USD / 1M tokens）；仅针对常见已知模型做轻量估算，
+// 自定义/本地模型（Ollama / 私有部署等）返回 null 干净省略。
+export function estimateTokenCost(
+  usage: TokenUsage | null | undefined,
+  model?: string,
+): EstimatedCost | null {
+  if (!usage || !model) return null;
+  const normalized = model.trim().toLowerCase();
+  if (!normalized) return null;
+
+  let inPer1M: number | null = null;
+  let outPer1M: number | null = null;
+  if (normalized.startsWith("deepseek")) {
+    inPer1M = 0.28;
+    outPer1M = 0.42;
+  } else if (normalized.startsWith("gpt-4.1-mini")) {
+    inPer1M = 0.4;
+    outPer1M = 1.6;
+  } else if (normalized.startsWith("gpt-4.1-nano")) {
+    inPer1M = 0.1;
+    outPer1M = 0.4;
+  } else if (normalized === "gpt-4.1" || normalized.startsWith("gpt-4.1-20")) {
+    inPer1M = 2.0;
+    outPer1M = 8.0;
+  } else if (normalized.startsWith("gpt-4o-mini")) {
+    inPer1M = 0.15;
+    outPer1M = 0.6;
+  }
+  if (inPer1M === null || outPer1M === null) return null;
+
+  const promptTokens = Math.max(0, usage.prompt_tokens || 0);
+  const completionTokens = Math.max(0, usage.completion_tokens || 0);
+  if (promptTokens === 0 && completionTokens === 0) return null;
+
+  const usd = (promptTokens * inPer1M + completionTokens * outPer1M) / 1_000_000;
+  const formatted =
+    usd < 0.0001 ? "<$0.0001" : usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(3)}`;
+  return { usd, formatted, modelLabel: model.trim() };
+}
 
 // 模块级常量：稳定引用避免 ReactMarkdown 每次重渲染重建 AST，且只随懒加载的
 // 报告 / 对话组件按需打入 chunk，不进入首屏 modulepreload。
@@ -63,15 +110,22 @@ const ReasoningBlock = React.memo(function ReasoningBlock({ content, streaming }
 
 interface UsageChipProps {
   usage?: TokenUsage | null;
+  model?: string;
 }
 
 // Token 用量 chip：报告头部展示整次分析的累计用量，追问气泡展示单次追问用量。
-// 主流 Agent（ChatGPT/Claude）都展示这个指标，让用户感知模型消耗。
-const UsageChip = React.memo(function UsageChip({ usage }: UsageChipProps) {
+// 主流 Agent（ChatGPT/Claude）都展示这个指标，让用户感知模型消耗；
+// 对已知公开定价档位（DeepSeek / GPT-4.1-mini 等）额外附带估算费用提示。
+const UsageChip = React.memo(function UsageChip({ usage, model }: UsageChipProps) {
+  const { t } = useI18n();
   if (!usage || (!usage.prompt_tokens && !usage.completion_tokens && !usage.total_tokens)) return null;
   const total = usage.total_tokens || ((usage.prompt_tokens || 0) + (usage.completion_tokens || 0));
+  const cost = estimateTokenCost(usage, model);
+  const tooltip = cost
+    ? t("usage.tooltipWithCost", { cost: cost.formatted, model: cost.modelLabel })
+    : t("usage.tooltipBase");
   return (
-    <span className="usage-chip" title="Token 用量（输入 / 输出 / 总计）">
+    <span className="usage-chip" title={tooltip}>
       <Clock size={11} />
       {usage.prompt_tokens > 0 && <>
         <span>输入 <strong>{formatTokens(usage.prompt_tokens)}</strong></span>
@@ -82,6 +136,12 @@ const UsageChip = React.memo(function UsageChip({ usage }: UsageChipProps) {
         <span className="usage-sep">·</span>
       </>}
       <span>共 <strong>{formatTokens(total)}</strong></span>
+      {cost && (
+        <>
+          <span className="usage-sep">·</span>
+          <span className="usage-cost">{t("usage.estimatedTag", { cost: cost.formatted })}</span>
+        </>
+      )}
     </span>
   );
 });

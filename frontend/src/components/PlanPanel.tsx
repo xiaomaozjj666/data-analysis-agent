@@ -14,8 +14,22 @@ import {
   Trash2,
 } from "lucide-react";
 import { ToolTraceItem } from "./ToolTraceItem";
+import { useI18n, type MessageKey } from "../i18n";
 import { formatDuration } from "../utils/format";
 import type { CompletedStep, PlanStep, StepProgress, ToolTraceItem as ToolTraceItemType } from "../types";
+
+const PHASE_LABEL_KEYS: { node: string; key: MessageKey }[] = [
+  { node: "validate_dataset", key: "trace.phaseValidate" },
+  { node: "plan_analysis", key: "trace.phasePlan" },
+  { node: "execute_step", key: "trace.phaseExecute" },
+  { node: "replan", key: "trace.phaseReplan" },
+  { node: "finalize", key: "trace.phaseFinalize" },
+];
+
+function formatPhaseMs(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
 
 interface PlanPanelProps {
   plan: PlanStep[];
@@ -24,6 +38,7 @@ interface PlanPanelProps {
   currentNodeTitle?: string;
   elapsedSeconds?: number | null;
   toolTrace?: ToolTraceItemType[];
+  phaseTimings?: Record<string, number> | null;
   // Batch 4：计划审批 / 步骤进度 / 重跑入口
   //: 计划来源："fallback" = 模型未返回结构化计划，用的是内置模板
   planSource?: string;
@@ -44,6 +59,7 @@ const PlanPanel = React.memo(function PlanPanel({
   currentNodeTitle,
   elapsedSeconds,
   toolTrace,
+  phaseTimings,
   planSource,
   replanReason,
   awaitingApproval,
@@ -53,16 +69,41 @@ const PlanPanel = React.memo(function PlanPanel({
   onCancelApproval,
   onRerunFromStep,
 }: PlanPanelProps) {
+  const { t } = useI18n();
   const completedIds = new Set((completed || []).map((item) => item.id));
   const doneCount = plan.filter((item) => completedIds.has(item.id)).length;
   const hasTiming = elapsedSeconds != null && elapsedSeconds >= 0;
   const elapsedLabel = running ? "已耗时" : plan.length ? "总耗时" : "";
   const isCompleted = !running && plan.length > 0;
   const [toolsExpanded, setToolsExpanded] = useState(false);
+  const [phasesExpanded, setPhasesExpanded] = useState(true);
   const allTools = toolTrace || [];
   const TOOL_PREVIEW_COUNT = 8;
   const recentTools = toolsExpanded ? allTools : allTools.slice(-TOOL_PREVIEW_COUNT);
   const hasMoreTools = allTools.length > TOOL_PREVIEW_COUNT;
+
+  const maxToolDurationMs = allTools.reduce(
+    (max, item) => Math.max(max, typeof item.duration_ms === "number" ? item.duration_ms : 0),
+    0,
+  );
+  const recoveredCallIds = new Set<string>();
+  const failedToolNames = new Set<string>();
+  for (const item of allTools) {
+    if (item.status === "error") {
+      failedToolNames.add(item.name);
+    } else if (item.status === "done" && failedToolNames.has(item.name)) {
+      recoveredCallIds.add(item.call_id);
+      failedToolNames.delete(item.name);
+    }
+  }
+
+  const phaseEntries = PHASE_LABEL_KEYS.filter(
+    ({ node }) => typeof phaseTimings?.[node] === "number" && (phaseTimings[node] as number) > 0,
+  ).map(({ node, key }) => ({
+    node,
+    label: t(key),
+    ms: phaseTimings![node],
+  }));
 
   // === 计划审批：本地编辑态 ===
   // awaitingApproval 变为 true 时初始化 editedPlan（深拷贝避免污染 store），
@@ -341,6 +382,33 @@ const PlanPanel = React.memo(function PlanPanel({
 
       {renderApproval()}
 
+      {phaseEntries.length > 0 && (
+        <div className="phase-timings" aria-label={t("trace.phaseTimings")}>
+          <button
+            type="button"
+            className="phase-timings-toggle"
+            onClick={() => setPhasesExpanded((v) => !v)}
+            aria-expanded={phasesExpanded}
+          >
+            <Clock size={11} aria-hidden="true" />
+            <span>{t("trace.phaseTimings")}</span>
+            {phasesExpanded ? <ChevronUp size={11} aria-hidden="true" /> : <ChevronDown size={11} aria-hidden="true" />}
+          </button>
+          {phasesExpanded && (
+            <div className="phase-timings-summary">
+              {phaseEntries.map((item, idx) => (
+                <React.Fragment key={item.node}>
+                  {idx > 0 && <span className="phase-timings-sep">·</span>}
+                  <span className="phase-timing-item">
+                    {item.label} <strong>{formatPhaseMs(item.ms)}</strong>
+                  </span>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 工具调用时间线：实时展示 ReAct 内部工具调用，让用户看到"正在读取数据
           → 正在清洗 → 正在生成图表"的过程，而不是只看到"正在执行 (2/4)"等 30 秒 */}
       {recentTools.length > 0 && (
@@ -352,7 +420,12 @@ const PlanPanel = React.memo(function PlanPanel({
           </div>
           <ul className="tool-trace-list">
             {recentTools.map((tool) => (
-              <ToolTraceItem key={tool.call_id} tool={tool} />
+              <ToolTraceItem
+                key={tool.call_id}
+                tool={tool}
+                maxDurationMs={maxToolDurationMs}
+                recovered={recoveredCallIds.has(tool.call_id)}
+              />
             ))}
           </ul>
           {hasMoreTools && (

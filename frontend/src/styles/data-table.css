@@ -182,3 +182,175 @@ tbody tr:hover td { background: var(--accent-subtle); }
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
+
+/* 表头底部 2px 完整度指示条（Instant Column Profiler 联动） */
+.data-table-completeness {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--canvas-inset);
+  pointer-events: none;
+}
+.data-table-completeness-fill {
+  display: block;
+  height: 100%;
+  transition: width var(--duration-fast) var(--ease-out);
+}
+.data-table-completeness-fill.is-good { background: var(--success-fg); opacity: 0.7; }
+.data-table-completeness-fill.is-warn { background: var(--attention-fg); opacity: 0.85; }
+.data-table-completeness-fill.is-bad { background: var(--danger-fg); opacity: 0.9; }
+
+/* ---------- 数据 Tab 模式切换（原始记录 / SQL 探索器） ---------- */
+.data-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--canvas-subtle);
+}
+.data-mode-switch button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.data-mode-switch button:hover { color: var(--fg-default); }
+.data-mode-switch button.is-active {
+  background: var(--canvas-default);
+  color: var(--accent-fg);
+  box-shadow: var(--shadow-xs);
+}
+
+/* ---------- SQL 探索器 ---------- */
+.sql-explorer { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.sql-schema-bar {
+  padding: 12px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--canvas-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sql-schema-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sql-schema-title { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); font-weight: 600; color: var(--fg-muted); }
+.sql-policy-badges { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.sql-policy-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: var(--radius-full);
+  background: var(--accent-subtle); color: var(--accent-fg);
+  font-size: 11px; font-weight: 600;
+}
+.sql-schema-status { font-size: var(--text-xs); color: var(--fg-subtle); }
+.sql-schema-error { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--danger-fg); }
+.sql-table-chips, .sql-column-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sql-table-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 9px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+  background: var(--canvas-default); color: var(--fg-default);
+  font-size: var(--text-xs); font-weight: 600; font-family: var(--font-mono); cursor: pointer;
+}
+.sql-table-chip.is-active { border-color: var(--accent-fg); background: var(--accent-subtle); color: var(--accent-fg); }
+.sql-table-chip small { color: var(--fg-subtle); font-family: inherit; font-weight: 400; }
+.sql-col-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 8px;
+  border: 1px solid var(--border-muted); border-radius: var(--radius-full);
+  background: var(--canvas-default); color: var(--fg-default);
+  font-size: 11px; font-family: var(--font-mono); cursor: pointer;
+}
+.sql-col-chip:hover { border-color: var(--accent-fg); color: var(--accent-fg); background: var(--accent-subtle); }
+.sql-col-chip small { color: var(--fg-subtle); font-size: 10px; }
+
+.sql-templates { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sql-templates-label { font-size: var(--text-xs); font-weight: 600; color: var(--fg-muted); }
+.sql-template-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sql-template-chip {
+  height: 26px; padding: 0 10px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-full);
+  background: var(--canvas-default); color: var(--fg-muted);
+  font-size: var(--text-xs); font-weight: 500; cursor: pointer;
+}
+.sql-template-chip:hover { border-color: var(--accent-fg); color: var(--accent-fg); background: var(--accent-subtle); }
+
+.sql-editor-box {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--canvas-default);
+  overflow: hidden;
+}
+.sql-editor-box:focus-within { border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
+.sql-editor-input {
+  width: 100%;
+  min-height: 92px;
+  padding: 12px 14px;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  color: var(--fg-default);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.sql-editor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-muted);
+  background: var(--canvas-subtle);
+}
+.sql-shortcut-hint { font-size: var(--text-xs); color: var(--fg-subtle); }
+.sql-editor-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sql-limit-select { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-xs); color: var(--fg-muted); }
+.sql-limit-select select {
+  height: 28px; padding: 0 6px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+  background: var(--canvas-default); color: var(--fg-default); font-size: var(--text-xs);
+}
+.sql-secondary-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 30px; padding: 0 10px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  background: var(--canvas-default); color: var(--fg-default);
+  font-size: var(--text-xs); font-weight: 600; cursor: pointer;
+}
+.sql-secondary-btn:hover:not(:disabled) { border-color: var(--accent-fg); color: var(--accent-fg); background: var(--accent-subtle); }
+.sql-secondary-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.sql-run-btn { height: 30px; padding: 0 12px; font-size: var(--text-xs); }
+
+.sql-query-error {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border); border-radius: var(--radius-md);
+  background: var(--danger-subtle); color: var(--danger-fg);
+  font-size: var(--text-xs);
+}
+.sql-result-wrap { display: flex; flex-direction: column; gap: 8px; }
+.sql-result-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sql-meta-pill {
+  display: inline-flex; align-items: center;
+  padding: 3px 10px; border-radius: var(--radius-full);
+  background: var(--accent-subtle); color: var(--accent-fg);
+  font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.sql-empty-result {
+  margin: 0; padding: 24px; text-align: center;
+  border: 1px dashed var(--border-default); border-radius: var(--radius-md);
+  color: var(--fg-muted); font-size: var(--text-sm);
+}

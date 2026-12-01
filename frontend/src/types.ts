@@ -14,6 +14,12 @@ export type WorkspaceTab = "analysis" | "data" | "artifacts" | "audit" | "commen
 // 注意：流式渲染阶段会构造部分字段的对象（仅 response + artifacts + plan +
 // completed_steps），完整 trace / dataset_profile 由 complete 帧或历史恢复时填充，
 // 因此 trace / dataset_profile 设为可选，避免构造中间对象时报类型错误。
+export interface SuggestedTask {
+  title: string;
+  detail: string;
+  task: string;
+}
+
 export interface AnalysisResult {
   response: string;
   trace?: TraceEntry[];
@@ -23,6 +29,8 @@ export interface AnalysisResult {
   completed_steps: CompletedStep[];
   usage?: TokenUsage;
   reasoning?: string;
+  suggested_followups?: string[];
+  phase_timings?: Record<string, number>;
 }
 
 // 会话（前端使用的完整结构，含 chat / artifacts / preview 等）
@@ -132,6 +140,7 @@ export interface Session {
   candidate_datasets?: CandidateDataset[];
   // 会话级分析内核快照：计划/步骤/当前节点/工具时间线，用于切换会话后恢复面板
   kernel?: SessionKernel;
+  suggested_tasks?: SuggestedTask[];
   demo?: DemoPayload;
   [key: string]: unknown;
 }
@@ -145,6 +154,7 @@ export interface SessionKernel {
   current_node: string;
   status: string;
   tool_trace: ToolTraceItem[];
+  phase_timings?: Record<string, number>;
   updated_at?: number | null;
 }
 
@@ -268,12 +278,31 @@ export interface DatasetProfile {
 }
 
 // Column Info
+export interface ColumnTopValue {
+  value: string;
+  count: number;
+}
+
+export type ColumnRole = "id" | "constant" | "numeric" | "datetime" | "categorical";
+
 export interface ColumnInfo {
   name: string;
   dtype: string;
-  non_null: number;
+  non_null?: number;
   unique: number;
   missing?: number;
+  missing_pct?: number;
+  min?: number;
+  max?: number;
+  mean?: number;
+  median?: number;
+  std?: number;
+  skew?: number;
+  outlier_pct?: number;
+  histogram?: number[];
+  top_values?: ColumnTopValue[];
+  cardinality_ratio?: number;
+  role?: ColumnRole;
   [key: string]: unknown;
 }
 
@@ -283,6 +312,7 @@ export interface ToolTraceItem {
   tool?: string;
   name: string;
   status: "running" | "done" | "error";
+  error_code?: string;
   input_preview?: string;
   output_preview?: string;
   duration_ms?: number;

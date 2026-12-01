@@ -361,10 +361,16 @@ function useAnalysisRunner(deps: UseAnalysisRunnerDeps): UseAnalysisRunnerResult
           }
         },
         [SSE_EVENT_TYPES.TOOL_RESULT]: (data) => {
-          // 工具调用结束：更新对应 call_id 的状态和耗时
+          // 工具调用结束：更新对应 call_id 的状态和耗时（保留 error 状态与错误码）
           if (isViewingThisSession()) {
             setToolTrace((prev) => prev.map((item) => item.call_id === data.call_id
-              ? { ...item, status: "done", output_preview: data.output_preview, duration_ms: data.duration_ms }
+              ? {
+                  ...item,
+                  status: data.status === "error" ? "error" : "done",
+                  ...(data.error_code ? { error_code: data.error_code } : {}),
+                  output_preview: data.output_preview,
+                  duration_ms: data.duration_ms,
+                }
               : item
             ));
           }

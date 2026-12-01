@@ -201,6 +201,10 @@ class SessionRecord:
         with self._status_lock:
             self.kernel.update_tool(call_id, **fields)
 
+    def record_kernel_phase(self, node: str, duration_ms: int) -> None:
+        with self._status_lock:
+            self.kernel.record_phase_timing(node, duration_ms)
+
 
 def _robust_rmtree(path: Path) -> list[str]:
     """Windows 友好的递归删除：失败清单式回报，绝不静默。
@@ -308,6 +312,7 @@ class SessionRegistry:
                     "dataset_profile": record.last_result.dataset_profile,
                     "plan": record.last_result.plan,
                     "completed_steps": record.last_result.completed_steps,
+                    "suggested_followups": list(record.last_result.suggested_followups or []),
                 }
             )
         now = time.time()
@@ -473,6 +478,12 @@ class SessionRegistry:
             plan = saved_result.get("plan")
             completed_steps = saved_result.get("completed_steps")
             profile = saved_result.get("dataset_profile")
+            raw_followups = saved_result.get("suggested_followups")
+            followups = (
+                [str(item) for item in raw_followups if isinstance(item, str)][:4]
+                if isinstance(raw_followups, list)
+                else []
+            )
             record.last_result = AnalysisResult(
                 response=saved_result["response"],
                 trace=trace if isinstance(trace, list) else [],
@@ -480,6 +491,7 @@ class SessionRegistry:
                 dataset_profile=profile if isinstance(profile, dict) else workspace.profile(),
                 plan=plan if isinstance(plan, list) else [],
                 completed_steps=completed_steps if isinstance(completed_steps, list) else [],
+                suggested_followups=followups,
             )
         self._items[session_id] = record
         return record

@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import time
 from collections.abc import Callable
 from threading import Event
 from typing import Any
@@ -159,9 +161,50 @@ class ToolTraceCallback(BaseCallbackHandler):
         except Exception:
             logger.debug("流式回调处理失败", exc_info=True)
 
-    def on_tool_end(self, output: str = "", **kwargs: Any) -> Any:
-        import time
+    def on_tool_end(self, output: Any = "", **kwargs: Any) -> Any:
+        run_id = str(kwargs.get("run_id", ""))
+        started = self._tool_starts.pop(run_id, None)
+        duration_ms = int((time.time() - started) * 1000) if started else 0
 
+        error_code: str | None = None
+        is_error = False
+        additional_kwargs = getattr(output, "additional_kwargs", None)
+        if isinstance(additional_kwargs, dict) and additional_kwargs.get("error_code"):
+            is_error = True
+            error_code = str(additional_kwargs["error_code"])
+        if getattr(output, "status", None) == "error":
+            is_error = True
+            error_code = error_code or "tool_error"
+
+        if hasattr(output, "content") and isinstance(output.content, str):
+            output_text = output.content
+        else:
+            output_text = str(output) if output else ""
+
+        if not is_error and output_text.lstrip().startswith("{"):
+            try:
+                parsed = json.loads(output_text)
+                if isinstance(parsed, dict) and parsed.get("status") == "error":
+                    is_error = True
+                    error_code = str(parsed.get("error_code") or "tool_error")
+            except (ValueError, TypeError):
+                pass
+
+        payload: dict[str, Any] = {
+            "call_id": run_id,
+            "output_preview": output_text[:300],
+            "duration_ms": duration_ms,
+            "status": "error" if is_error else "done",
+        }
+        if is_error and error_code:
+            payload["error_code"] = error_code
+
+        try:
+            self.event_callback("tool_result", payload)
+        except Exception:
+            logger.debug("流式回调处理失败", exc_info=True)
+
+    def on_tool_error(self, error: BaseException, **kwargs: Any) -> Any:
         run_id = str(kwargs.get("run_id", ""))
         started = self._tool_starts.pop(run_id, None)
         duration_ms = int((time.time() - started) * 1000) if started else 0
@@ -170,7 +213,9 @@ class ToolTraceCallback(BaseCallbackHandler):
                 "tool_result",
                 {
                     "call_id": run_id,
-                    "output_preview": (str(output) if output else "")[:300],
+                    "status": "error",
+                    "error_code": type(error).__name__,
+                    "output_preview": f"{type(error).__name__}: {error}"[:300],
                     "duration_ms": duration_ms,
                 },
             )

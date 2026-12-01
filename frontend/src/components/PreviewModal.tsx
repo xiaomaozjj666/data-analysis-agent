@@ -1,9 +1,30 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Columns2, Download, ExternalLink, FileImage, Maximize2, Minimize2, Palette, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Columns2, Download, ExternalLink, FileImage, Maximize2, Minimize2, MessageSquarePlus, Palette, RefreshCw, X } from "lucide-react";
 import { API_URL } from "../constants";
+import { useI18n } from "../i18n";
 import { useAppStore } from "../store/useAppStore";
 import type { UseArtifactPreviewResult } from "../hooks/useArtifactPreview";
 import type { Artifact } from "../types";
+
+interface SelectedChartPoint {
+  series: string;
+  name: string;
+  value: string;
+}
+
+function sanitizeBridgeText(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  return String(raw)
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .trim()
+    .slice(0, 120);
+}
+
+function formatSelectedPoint(point: SelectedChartPoint): string {
+  const head = [point.series, point.name].filter(Boolean).join(" · ");
+  if (head && point.value) return `${head} = ${point.value}`;
+  return head || point.value;
+}
 
 interface PreviewModalProps {
   // useArtifactPreview 的完整返回值：模态的开关/对比/全屏/编辑/PNG 状态与回调
@@ -12,12 +33,14 @@ interface PreviewModalProps {
   // 同步 React 主题：图表 iframe 内切换亮/暗时回传，父页面据此更新顶栏主题（#1）
   setTheme: (theme: "light" | "dark") => void;
   onDownload: (item: Artifact) => Promise<void>;
+  onAskAboutChart?: (prompt: string) => void;
 }
 
 // 产物预览模态：提取自 App.tsx 的 preview-backdrop JSX（图表预览 / 对比 /
 // 全屏 / PNG 导出 / 内联编辑）。状态仍由 useArtifactPreview + Zustand store
 // 驱动，仅做展示层拆分，行为与原实现一致。previewItem 为空时不渲染。
-function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProps) {
+function PreviewModal({ preview, theme, setTheme, onDownload, onAskAboutChart }: PreviewModalProps) {
+  const { t } = useI18n();
   const {
     session, previewItem, previewHtml, previewLoading, previewError,
     setPreviewLoading, setPreviewError,
@@ -30,6 +53,12 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
     previewFullscreen, setPreviewFullscreen, compareMode, setCompareMode,
     compareItem, compareHtml, compareLoading, pngDownloading,
   } = preview;
+
+  const [selectedPoint, setSelectedPoint] = useState<SelectedChartPoint | null>(null);
+
+  useEffect(() => {
+    setSelectedPoint(null);
+  }, [previewItem?.name]);
 
   // 焦点管理：打开时记录触发元素并聚焦面板，关闭时把焦点还回触发元素；
   // Tab 在面板内循环（焦点陷阱），Esc 处于全屏态时先退出全屏再关闭模态。
@@ -92,14 +121,22 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
     });
   }, [theme, previewHtml, compareHtml]);
 
-  // 主题联动（#1）子 → 父：图表 iframe 内点击亮/暗按钮后回传 chart-theme-changed，
-  // 这里把 React 顶栏主题同步过去；带显式 theme 值，setTheme 幂等赋值不会抖动。
+  // 主题联动（#1）+ 图表点击追问（Rank #3）子 → 父消息通道：
+  // 仅接受来自 sandboxed iframe（origin === "null"）或同源消息，并对点击点字段消毒。
   useEffect(() => {
     const handler = (e: MessageEvent) => {
-      // 仅接受来自 sandboxed iframe 的消息（origin 为 "null"）或同源消息
       if (e.origin !== "null" && e.origin !== window.location.origin) return;
       if (e.data?.type === "chart-theme-changed" && (e.data.theme === "dark" || e.data.theme === "light")) {
         setTheme(e.data.theme);
+        return;
+      }
+      if (e.data?.type === "chart-point-click") {
+        const series = sanitizeBridgeText(e.data.series);
+        const name = sanitizeBridgeText(e.data.name);
+        const value = sanitizeBridgeText(e.data.value);
+        if (name || value) {
+          setSelectedPoint({ series, name, value });
+        }
       }
     };
     window.addEventListener("message", handler);
@@ -129,6 +166,23 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
             <h2 title={previewItem.description || previewItem.name}>{previewItem.description || previewItem.name}</h2>
           </div>
           <div className="preview-actions">
+            {onAskAboutChart && (
+              <button
+                type="button"
+                className="preview-ask-btn"
+                title={t("chart.askChartTitle")}
+                onClick={() =>
+                  onAskAboutChart(
+                    t("chart.askChartPrompt", {
+                      title: previewItem.description || previewItem.name,
+                    }),
+                  )
+                }
+              >
+                <MessageSquarePlus size={15} />
+                {t("chart.askChart")}
+              </button>
+            )}
             <button type="button" onClick={() => onDownload(previewItem)}><Download size={15} />下载</button>
             {/* PNG 导出（#23）：通过 postMessage 让 iframe 内图表渲染为 PNG 后回传 dataURL */}
             <button type="button" title="下载为 PNG 图片" onClick={downloadPng} disabled={pngDownloading}>
@@ -157,6 +211,42 @@ function PreviewModal({ preview, theme, setTheme, onDownload }: PreviewModalProp
             <button type="button" className="icon-button" title="关闭预览 (Esc)" aria-label="关闭预览" onClick={closeArtifactPreview}><X size={17} /></button>
           </div>
         </header>
+        {selectedPoint && (
+          <div className="chart-selection-bar" role="status">
+            <span className="chart-selection-text">
+              {t("chart.selectedPrefix")}
+              <strong>{formatSelectedPoint(selectedPoint)}</strong>
+            </span>
+            <div className="chart-selection-actions">
+              {onAskAboutChart && (
+                <button
+                  type="button"
+                  className="chart-selection-ask"
+                  onClick={() =>
+                    onAskAboutChart(
+                      t("chart.askPointPrompt", {
+                        title: previewItem.description || previewItem.name,
+                        point: formatSelectedPoint(selectedPoint),
+                      }),
+                    )
+                  }
+                >
+                  <MessageSquarePlus size={13} aria-hidden="true" />
+                  {t("chart.askPoint")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="chart-selection-clear"
+                aria-label={t("chart.clearSelection")}
+                title={t("chart.clearSelection")}
+                onClick={() => setSelectedPoint(null)}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
         {chartEditOpen && (
           <div className="chart-edit-panel">
             <label>

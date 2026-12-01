@@ -288,9 +288,72 @@ def _session_payload(session_id: str, record: SessionRecord) -> dict[str, Any]:
                 return scoped
 
             preview = scrub(preview)
+            profile = dict(profile)
             sample = profile.get("sample")
             if isinstance(sample, list):
                 profile["sample"] = scrub(sample)
+            raw_col_info = profile.get("column_info")
+            if isinstance(raw_col_info, list) and (pii or rls_column):
+                from data_agent.workspace import _column_summary
+
+                scoped_df = None
+                if rls_column:
+                    df = workspace.dataframe
+                    if rls_column in df.columns:
+                        mask = df[rls_column].fillna("").astype(str).str.strip() == (
+                            rls_claimed or ""
+                        )
+                        scoped_df = df.loc[mask]
+                    else:
+                        scoped_df = df.iloc[0:0]
+                scrubbed_cols: list[dict[str, Any]] = []
+                for idx, col in enumerate(raw_col_info):
+                    if not isinstance(col, dict):
+                        continue
+                    col_copy = dict(col)
+                    col_name = str(col_copy.get("name", ""))
+                    if (
+                        scoped_df is not None
+                        and idx < len(scoped_df.columns)
+                        and str(scoped_df.columns[idx]) == col_name
+                    ):
+                        for stat_key in (
+                            "min",
+                            "max",
+                            "mean",
+                            "median",
+                            "std",
+                            "skew",
+                            "outlier_pct",
+                            "histogram",
+                            "top_values",
+                        ):
+                            col_copy.pop(stat_key, None)
+                        col_copy.update(_column_summary(scoped_df.iloc[:, idx], len(scoped_df)))
+                    if col_name in pii:
+                        if isinstance(col_copy.get("top_values"), list):
+                            col_copy["top_values"] = [
+                                {
+                                    "value": "[已脱敏]",
+                                    "count": int(item.get("count", 0))
+                                    if isinstance(item, dict)
+                                    else 0,
+                                }
+                                for item in col_copy["top_values"]
+                            ]
+                        for stat_key in (
+                            "min",
+                            "max",
+                            "mean",
+                            "median",
+                            "std",
+                            "skew",
+                            "outlier_pct",
+                            "histogram",
+                        ):
+                            col_copy.pop(stat_key, None)
+                    scrubbed_cols.append(col_copy)
+                profile["column_info"] = scrubbed_cols
     except (ValueError, OSError):
         policy = None
 
@@ -302,12 +365,18 @@ def _session_payload(session_id: str, record: SessionRecord) -> dict[str, Any]:
         except (OSError, UnicodeError, json.JSONDecodeError):
             demo = None
 
+    from data_agent.suggestions import suggest_starter_tasks
+
+    policy_pii = tuple(policy.get("pii_columns") or ()) if policy else ()
+    suggested_tasks = suggest_starter_tasks(profile, pii_columns=policy_pii)
+
     payload = {
         "id": session_id,
         "filename": workspace.source_path.name if workspace.source_path else "dataset",
         "title": record.title,
         "profile": profile,
         "preview": preview,
+        "suggested_tasks": suggested_tasks,
         "chat": record.chat,
         "artifacts": _artifact_payload(session_id, workspace.artifacts),
         "analysis_status": record.analysis_status,

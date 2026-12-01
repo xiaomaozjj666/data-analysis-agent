@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
 from langchain_core.messages import BaseMessage
@@ -83,6 +83,7 @@ class WorkflowState(TypedDict, total=False):
     #: 状态通道静默丢弃——reasoning 曾因此一直为空（2026-11 审计发现）。
     usage: dict[str, int]
     reasoning: str
+    suggested_followups: list[str]
 
 
 @dataclass(slots=True)
@@ -100,6 +101,7 @@ class AnalysisResult:
             由 UsageAccumulator 在 LLM 调用结束时累计。None 表示未采集。
         reasoning: DeepSeek reasoning_content 的完整思考过程文本，
             由 ReasoningStreamCallback 累计。空字符串表示无思考过程。
+        suggested_followups: 基于报告/产物/核验结果确定性生成的下一步追问建议。
     """
 
     response: str
@@ -110,6 +112,7 @@ class AnalysisResult:
     completed_steps: list[dict[str, Any]]
     usage: dict[str, int] | None = None
     reasoning: str = ""
+    suggested_followups: list[str] = field(default_factory=list)
 
 
 class AnalysisCancelled(RuntimeError):

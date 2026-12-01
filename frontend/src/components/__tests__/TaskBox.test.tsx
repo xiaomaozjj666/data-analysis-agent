@@ -151,4 +151,27 @@ describe("TaskBox 主要操作接线", () => {
     fireEvent.click(screen.getByRole("button", { name: "查看计划" }));
     expect(onFocusPlan).toHaveBeenCalledTimes(1);
   });
+
+  it("展示基于当前数据的智能推荐任务胶囊，点击填入并聚焦输入框", async () => {
+    const onTaskChange = vi.fn();
+    const ref = createRef<HTMLTextAreaElement>();
+    render(
+      <TaskBox
+        {...baseProps}
+        onTaskChange={onTaskChange}
+        taskInputRef={ref}
+        suggestedTasks={[
+          {
+            title: "按 region 对比 sales",
+            detail: "分组汇总与检验",
+            task: "按「region」分组对比「sales」差异",
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText("基于当前数据推荐")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "按 region 对比 sales" }));
+    expect(onTaskChange).toHaveBeenCalledWith("按「region」分组对比「sales」差异");
+    await waitFor(() => expect(ref.current).toHaveFocus());
+  });
 });

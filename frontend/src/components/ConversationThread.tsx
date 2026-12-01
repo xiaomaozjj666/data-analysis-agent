@@ -7,11 +7,13 @@ import {
   Copy,
   Play,
   RefreshCw,
+  Sparkles,
   Square,
 } from "lucide-react";
 import { ChatToolChip } from "./ToolTraceItem";
 import { copyText } from "./clipboard";
 import { markdownComponents, ReasoningBlock, REMARK_PLUGINS, UsageChip } from "./ReportParts";
+import { useI18n } from "../i18n";
 import type { Artifact, FollowUpMessage } from "../types";
 
 interface ConversationThreadProps {
@@ -27,6 +29,9 @@ interface ConversationThreadProps {
   onEditMessage?: (index: number, newContent: string) => void;
   theme?: "light" | "dark";
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  suggestedFollowups?: string[] | null;
+  onSelectFollowup?: (question: string) => void;
+  model?: string;
 }
 
 // 多轮对话线程：在主报告下方展示追问历史 + 追问输入框。
@@ -37,8 +42,9 @@ interface ConversationThreadProps {
 //   - 底部固定追问输入框，支持 Ctrl+Enter 提交
 const ConversationThread = React.memo(function ConversationThread({
   messages, input, onInputChange, onSubmit, onStop, running, disabled, onPreview, artifacts,
-  onEditMessage, theme, inputRef,
+  onEditMessage, theme, inputRef, suggestedFollowups, onSelectFollowup, model,
 }: ConversationThreadProps) {
+  const { t } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
   // 智能滚动跟随：用户上滑阅读历史时暂停自动滚底，回到底部附近或
   // 发出新消息时恢复跟随，避免流式生成中强制把用户拽回底部。
@@ -94,8 +100,37 @@ const ConversationThread = React.memo(function ConversationThread({
               onEditMessage={onEditMessage}
               theme={theme}
               canEdit={!running && !disabled}
+              model={model}
             />
           ))}
+        </div>
+      )}
+      {suggestedFollowups && suggestedFollowups.length > 0 && !running && (
+        <div className="followup-suggestions" aria-label={t("suggest.followupsLabel")}>
+          <span className="followup-suggestions-label">
+            <Sparkles size={12} aria-hidden="true" />
+            {t("suggest.followupsLabel")}
+          </span>
+          <div className="followup-suggestion-chips">
+            {suggestedFollowups.slice(0, 4).map((question) => (
+              <button
+                key={question}
+                type="button"
+                className="followup-suggestion-chip"
+                disabled={disabled}
+                onClick={() => {
+                  if (onSelectFollowup) {
+                    onSelectFollowup(question);
+                  } else {
+                    onInputChange(question);
+                    window.setTimeout(() => inputRef?.current?.focus(), 0);
+                  }
+                }}
+              >
+                {question}
+              </button>
+            ))}
+          </div>
         </div>
       )}
       <div className="follow-up-composer">
@@ -138,13 +173,14 @@ interface ConversationBubbleProps {
   onEditMessage?: (index: number, newContent: string) => void;
   theme?: "light" | "dark";
   canEdit: boolean;
+  model?: string;
 }
 
 // 单条对话气泡：
 //   - user 气泡支持 hover 显示编辑按钮，点击进入编辑模式，保存后调用 onEditMessage 截断重发
 //   - assistant 气泡支持 reasoning（思考过程）展示、工具调用展开、usage chip、流式光标
 const ConversationBubble = React.memo(function ConversationBubble({
-  message, index, onPreview, artifacts, onEditMessage, theme, canEdit,
+  message, index, onPreview, artifacts, onEditMessage, theme, canEdit, model,
 }: ConversationBubbleProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content || "");
@@ -238,13 +274,29 @@ const ConversationBubble = React.memo(function ConversationBubble({
       {(hasReasoning || (isStreaming && !hasContent)) && (
         <ReasoningBlock content={message.reasoning || ""} streaming={isStreaming && !hasContent} />
       )}
-      {message.tools && message.tools.length > 0 && (
-        <div className="chat-tools" aria-label="本次追问工具调用">
-          {message.tools.map((tool) => (
-            <ChatToolChip key={tool.call_id} tool={tool} />
-          ))}
-        </div>
-      )}
+      {message.tools && message.tools.length > 0 && (() => {
+        const failedNames = new Set<string>();
+        const recoveredIds = new Set<string>();
+        for (const item of message.tools) {
+          if (item.status === "error") {
+            failedNames.add(item.name);
+          } else if (item.status === "done" && failedNames.has(item.name)) {
+            recoveredIds.add(item.call_id);
+            failedNames.delete(item.name);
+          }
+        }
+        return (
+          <div className="chat-tools" aria-label="本次追问工具调用">
+            {message.tools.map((tool) => (
+              <ChatToolChip
+                key={tool.call_id}
+                tool={tool}
+                recovered={recoveredIds.has(tool.call_id)}
+              />
+            ))}
+          </div>
+        );
+      })()}
       <div className={`chat-bubble-content ${isStreaming ? "is-streaming" : ""}`}>
         {isStreaming && !hasContent && !hasReasoning ? (
           <div className="thinking-placeholder">
@@ -274,7 +326,7 @@ const ConversationBubble = React.memo(function ConversationBubble({
           </button>
         </div>
       )}
-      {!isStreaming && message.usage && <UsageChip usage={message.usage} />}
+      {!isStreaming && message.usage && <UsageChip usage={message.usage} model={model} />}
       {message.error && <div className="chat-bubble-error"><AlertTriangle size={12} />{message.error}</div>}
     </div>
   );

@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -388,6 +389,7 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
         current_node="",
         status="running",
         tool_trace=[],
+        phase_timings={},
     )
 
     # 并发槽与 run_lock 的释放必须**幂等**：worker 的 finally 与 SSE 生成器的
@@ -438,7 +440,12 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
         elif event_type == "tool_result" and isinstance(payload, dict):
             record.update_kernel_tool(
                 str(payload.get("call_id") or ""),
-                status="done",
+                status="error" if payload.get("status") == "error" else "done",
+                **(
+                    {"error_code": str(payload["error_code"])}
+                    if payload.get("error_code")
+                    else {}
+                ),
                 output_preview=str(payload.get("output_preview") or "")[:300],
                 duration_ms=payload.get("duration_ms"),
             )
@@ -458,6 +465,7 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
             # 持久化和 plan_ready 事件推送。完整执行模式下保持为 None，
             # 不影响原有 finalize 完成路径。
             plan_payload: dict[str, Any] | None = None
+            node_started = time.perf_counter()
             for update in agent.stream(
                 request.task,
                 history=history,
@@ -466,6 +474,9 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
             ):
                 node = update["node"]
                 data = update["data"]
+                now = time.perf_counter()
+                record.record_kernel_phase(node, max(1, int(round((now - node_started) * 1000))))
+                node_started = now
                 if node == "finalize":
                     final_payload = data
                 if node == "plan_analysis":
@@ -511,6 +522,7 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
                     completed_steps=final_payload.get("completed_steps", []),
                     usage=final_payload.get("usage"),
                     reasoning=final_payload.get("reasoning", ""),
+                    suggested_followups=list(final_payload.get("suggested_followups") or []),
                 )
                 record.chat.extend(
                     [
@@ -526,7 +538,11 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
                 except Exception:
                     logger.exception("Failed to persist completed state for session %s", session_id)
                 _record_provenance(record, result, settings, task=request.task)
-                _safe_emit(loop, queue, ("complete", _result_payload(session_id, result)))
+                complete_payload = _result_payload(session_id, result)
+                complete_payload["phase_timings"] = record.kernel_payload().get(
+                    "phase_timings", {}
+                )
+                _safe_emit(loop, queue, ("complete", complete_payload))
         except AnalysisCancelled:
             record.set_finished("cancelled")
             record.update_kernel(status="cancelled")
@@ -676,6 +692,9 @@ async def chat_stream(session_id: str, request: AnalyzeRequest) -> StreamingResp
                         "artifacts": _artifact_payload(session_id, new_artifacts),
                         "usage": agent._last_usage,
                         "reasoning": agent._last_reasoning,
+                        "suggested_followups": list(
+                            getattr(agent, "_last_suggested_followups", None) or []
+                        ),
                     },
                 ),
             )

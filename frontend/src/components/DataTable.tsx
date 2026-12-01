@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search, Table2, X } from "lucide-react";
 import EmptyState from "./EmptyState";
+import { useI18n } from "../i18n";
+import type { ColumnInfo } from "../types";
 
 type Row = Record<string, unknown>;
 type ColType = "number" | "date" | "text";
@@ -9,6 +11,28 @@ interface SortKey { col: string; dir: SortDir; }
 
 interface DataTableProps {
   rows?: Row[] | null;
+  columnInfo?: ColumnInfo[] | null;
+}
+
+const fmtStatNum = (n: number) =>
+  Number.isInteger(n) ? n.toLocaleString("en-US") : Number(n.toFixed(2)).toLocaleString("en-US");
+
+function completenessFromInfo(info: ColumnInfo): number {
+  if (typeof info.missing_pct === "number" && Number.isFinite(info.missing_pct)) {
+    return Math.max(0, Math.min(100, Math.round(100 - info.missing_pct)));
+  }
+  const missing = info.missing ?? 0;
+  const nonNull = info.non_null;
+  if (typeof nonNull === "number" && nonNull + missing > 0) {
+    return Math.max(0, Math.min(100, Math.round((nonNull / (nonNull + missing)) * 100)));
+  }
+  return 100;
+}
+
+function completenessLevel(pct: number): "good" | "warn" | "bad" {
+  if (pct >= 95) return "good";
+  if (pct >= 70) return "warn";
+  return "bad";
 }
 
 // 虚拟滚动参数：
@@ -22,7 +46,8 @@ const FOOTER_HEIGHT = 36;
 
 // React.memo：rows 仅在 session 切换时变化，但 App 每次输入 task 或
 // 刷新历史都会重渲染。memo 让 DataTable 跳过这些场景，避免重新生成 DOM。
-const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
+const DataTable = React.memo(function DataTable({ rows, columnInfo }: DataTableProps) {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   // 多列排序：数组按优先级从高到低。普通点击重置为单列，Shift+点击追加次级键。
   const [sortKeys, setSortKeys] = useState<SortKey[]>([]);
@@ -32,6 +57,13 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
   // 列宽（内存态，会话内保留）：Record<列名, 宽度px>。
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
   const columns = useMemo(() => Object.keys(rows?.[0] || {}), [rows]);
+  const colInfoMap = useMemo(() => {
+    const map = new Map<string, ColumnInfo>();
+    for (const info of columnInfo || []) {
+      map.set(info.name, info);
+    }
+    return map;
+  }, [columnInfo]);
 
   // 列类型推断：取第一个非空值判断 number / date / text。
   const colTypes = useMemo<Record<string, ColType>>(() => {
@@ -267,6 +299,32 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
                 {columns.map((column) => {
                   const sortIndex = sortKeys.findIndex((k) => k.col === column);
                   const sortKey = sortIndex >= 0 ? sortKeys[sortIndex] : null;
+                  const info = colInfoMap.get(column);
+                  const pct = info ? completenessFromInfo(info) : null;
+                  const statParts: string[] = [];
+                  if (info && pct !== null) {
+                    statParts.push(
+                      t("profiler.tableTooltipCompleteness", {
+                        pct,
+                        unique: fmtStatNum(info.unique),
+                      }),
+                    );
+                    if (typeof info.min === "number" && typeof info.max === "number") {
+                      const meanPart =
+                        typeof info.mean === "number"
+                          ? ` · ${t("profiler.mean")} ${fmtStatNum(info.mean)}`
+                          : "";
+                      statParts.push(
+                        `[${fmtStatNum(info.min)} ~ ${fmtStatNum(info.max)}${meanPart}]`,
+                      );
+                    } else if (Array.isArray(info.top_values) && info.top_values.length > 0) {
+                      const top = info.top_values[0];
+                      statParts.push(`Top: ${top.value} (${fmtStatNum(top.count)})`);
+                    }
+                  }
+                  const headerTitle = statParts.length
+                    ? `${statParts.join(" · ")}\n点击或按 Enter/Space 切换升序 / 降序 · Shift+操作追加排序键`
+                    : "点击或按 Enter/Space 切换升序 / 降序 · Shift+操作追加排序键";
                   return (
                     <th
                       key={column}
@@ -288,7 +346,7 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
                           handleHeaderClick(column, e.shiftKey);
                         }
                       }}
-                      title="点击或按 Enter/Space 切换升序 / 降序 · Shift+操作追加排序键"
+                      title={headerTitle}
                     >
                       {column}
                       <span className="data-table-type-badge">{typeLabel(colTypes[column])}</span>
@@ -299,6 +357,14 @@ const DataTable = React.memo(function DataTable({ rows }: DataTableProps) {
                       <span className={`data-table-arrow${sortKey ? " is-active" : ""}`}>
                         {sortKey ? (sortKey.dir === "asc" ? "▲" : "▼") : "↕"}
                       </span>
+                      {pct !== null && (
+                        <span className="data-table-completeness" aria-hidden="true">
+                          <span
+                            className={`data-table-completeness-fill is-${completenessLevel(pct)}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </span>
+                      )}
                       <span
                         className="col-resize-handle"
                         role="separator"

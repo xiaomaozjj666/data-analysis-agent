@@ -68,18 +68,49 @@
 .tool-trace-label svg { color: var(--accent-fg); }
 .tool-trace-label small { margin-left: 2px; min-width: 16px; padding: 0 6px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-full); background: var(--accent-subtle); color: var(--accent-fg); font-size: 10px; font-weight: 700; }
 .tool-trace-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.tool-trace-list li { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; padding: 4px 6px; border-radius: var(--radius-sm); font-size: var(--text-xs); transition: background var(--duration-fast) var(--ease-out); }
+.tool-trace-list li { display: block; padding: 3px 6px; border-radius: var(--radius-sm); font-size: var(--text-xs); transition: background var(--duration-fast) var(--ease-out); }
 .tool-trace-list li.is-running { background: var(--accent-subtle); }
 .tool-trace-list li.is-running .tool-name { color: var(--accent-fg); font-weight: 600; }
 .tool-trace-toggle { width: 100%; margin-top: 6px; padding: 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-muted); font-size: var(--text-xs); font-weight: 500; cursor: pointer; transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out); }
 .tool-trace-toggle:hover { background: var(--control-hover); color: var(--accent-fg); }
-.tool-trace-list li.is-running svg { color: var(--accent-fg); animation: spin 0.9s linear infinite; }
+.tool-trace-list li.is-running .spin { color: var(--accent-fg); animation: spin 0.9s linear infinite; }
 .tool-trace-list li.is-done .tool-name { color: var(--fg-muted); }
 .tool-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); transition: background var(--duration-fast) var(--ease-out); }
 .tool-trace-list li.is-running .tool-dot { background: var(--accent-fg); box-shadow: 0 0 0 3px var(--accent-subtle); animation: pulse-dot 1.2s var(--ease-out) infinite; }
 .tool-trace-list li.is-done .tool-dot { background: var(--success-fg); }
+.tool-trace-list li.is-error { background: var(--danger-subtle); }
+.tool-trace-list li.is-error .tool-dot { background: var(--danger-fg); }
+.tool-trace-list li.is-error .tool-name { color: var(--danger-fg); font-weight: 600; }
 .tool-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
-.tool-duration { color: var(--fg-subtle); font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 500; }
+.tool-duration { color: var(--fg-subtle); font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 500; flex: 0 0 auto; }
+.tool-status-badge {
+  display: inline-flex; align-items: center; flex: 0 0 auto;
+  padding: 1px 6px; border-radius: var(--radius-full);
+  font-size: 10px; font-weight: 600; line-height: 1.35; white-space: nowrap;
+}
+.tool-status-badge.is-error { background: var(--danger-subtle); color: var(--danger-fg); border: 1px solid var(--danger-border); }
+.tool-status-badge.is-recovered { background: var(--success-subtle); color: var(--success-fg); }
+/* 轻量纯 CSS 耗时瀑布条 */
+.tool-waterfall-track {
+  width: 48px; height: 5px; flex: 0 0 auto; margin-left: auto;
+  border-radius: var(--radius-full); background: var(--canvas-inset); overflow: hidden;
+}
+.tool-waterfall-bar { display: block; height: 100%; border-radius: var(--radius-full); background: var(--accent-fg); opacity: 0.78; }
+.tool-waterfall-bar.is-error { background: var(--danger-fg); opacity: 0.85; }
+.tool-waterfall-bar.is-done { background: var(--success-fg); opacity: 0.75; }
+/* 阶段耗时折叠摘要 */
+.phase-timings { padding: 8px 18px 10px; border-top: 1px solid var(--border-muted); background: var(--canvas-subtle); }
+.phase-timings-toggle {
+  display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0;
+  background: transparent; color: var(--fg-muted); font-size: var(--text-xs); font-weight: 600; cursor: pointer;
+}
+.phase-timings-toggle:hover { color: var(--accent-fg); }
+.phase-timings-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  margin-top: 6px; font-size: 11px; color: var(--fg-muted); font-variant-numeric: tabular-nums;
+}
+.phase-timing-item strong { color: var(--fg-default); font-weight: 600; }
+.phase-timings-sep { color: var(--fg-subtle); }
 
 /* ---------- Batch 4：计划审批编辑模式 ---------- */
 /* awaitingApproval 为 true 时，每步渲染为可编辑表单：标题/成功标准输入框 +
@@ -291,6 +322,41 @@
   max-height: 160px;
   overflow-y: auto;
 }
+.tool-code-viewer {
+  border: 1px solid var(--border-muted);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--canvas-default);
+}
+.tool-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border-muted);
+  background: var(--canvas-subtle);
+}
+.tool-code-lang {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-fg);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tool-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--canvas-default);
+  color: var(--fg-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+.tool-code-copy:hover { border-color: var(--accent-fg); color: var(--accent-fg); }
+.tool-code-block { border-radius: 0 !important; white-space: pre !important; overflow-x: auto; word-break: normal !important; }
 
 /* prefers-reduced-motion：关闭步骤完成的弹跳动画（#3），保留静态完成态样式 */
 @media (prefers-reduced-motion: reduce) {

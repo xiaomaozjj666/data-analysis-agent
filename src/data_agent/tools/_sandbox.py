@@ -13,9 +13,11 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import pickle
+import re
 import subprocess
 import sys
 import tempfile
@@ -75,11 +77,49 @@ def _kill_process(proc: subprocess.Popen[bytes]) -> None:
         psutil.wait_procs(workers, timeout=5)
 
 
-def _raise_child_error(payload: dict[str, Any]) -> None:
+_QUOTED_TOKEN_RE = re.compile(r"['\"]([^'\"]+)['\"]")
+_COLUMN_MISS_HINTS = ("not in index", "不存在", "no such column", "unknown column", "missing")
+
+
+def _extract_missing_key(exc_name: str, message: str) -> str:
+    stripped = message.strip()
+    if exc_name == "KeyError" and len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in {"'", '"'}:
+        return stripped[1:-1]
+    match = _QUOTED_TOKEN_RE.search(stripped)
+    return match.group(1) if match else stripped
+
+
+def _raise_child_error(
+    payload: dict[str, Any], available_columns: list[str] | None = None
+) -> None:
     name = str(payload.get("exc_type") or "RuntimeError")
-    message = str(payload.get("message") or "沙箱子进程失败。")
+    raw_message = str(payload.get("message") or "沙箱子进程失败。")
+    line_no = payload.get("line_no")
+    code_line = str(payload.get("code_line") or "").strip()
+
+    parts = [raw_message]
+    if isinstance(line_no, int) and line_no > 0:
+        if code_line:
+            parts.append(f"第 {line_no} 行出错: {code_line}")
+        else:
+            parts.append(f"第 {line_no} 行出错")
+
+    is_col_miss = name == "KeyError" or (
+        name == "ValueError" and any(hint in raw_message.lower() for hint in _COLUMN_MISS_HINTS)
+    )
+    cols = [str(col) for col in (available_columns or [])]
+    if is_col_miss and cols:
+        missing_key = _extract_missing_key(name, raw_message)
+        matches = (
+            difflib.get_close_matches(missing_key, cols, n=3, cutoff=0.45) if missing_key else []
+        )
+        if matches:
+            parts.append(f"相近列名建议: {matches}")
+        parts.append(f"可用列前 20 个: {cols[:20]}")
+
+    enriched = "；".join(parts)
     exc_type = _CHILD_EXCEPTIONS.get(name, RuntimeError)
-    raise exc_type(message)
+    raise exc_type(enriched)
 
 
 # 子进程环境变量白名单：仅传递 Python/操作系统运行所必需的、明确无害的变量。
@@ -236,7 +276,8 @@ def _execute_in_subprocess(code: str, frame: Any) -> dict[str, Any]:
             raise RuntimeError(f"沙箱子进程异常退出（code={proc.returncode}）。{stderr[-500:]}")
         payload = json.loads(out_path.read_text(encoding="utf-8"))
         if payload.get("status") == "error":
-            _raise_child_error(payload)
+            cols = [str(c) for c in getattr(frame, "columns", [])]
+            _raise_child_error(payload, available_columns=cols)
         stdout_text = payload.get("stdout") or ""
         if isinstance(stdout_text, str) and len(stdout_text) > _SANDBOX_STDOUT_MAX_CHARS:
             payload["stdout"] = (

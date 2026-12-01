@@ -4,6 +4,45 @@
 .preview-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 22px; background: var(--canvas-default); border-bottom: 1px solid var(--border-muted); }
 .preview-panel h2 { max-width: 68vw; margin: 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); font-weight: 700; }
 .preview-actions { display: flex; align-items: center; gap: 8px; }
+.preview-actions > button.preview-ask-btn {
+  border-color: var(--accent-fg);
+  background: var(--accent-subtle);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.preview-actions > button.preview-ask-btn:hover {
+  background: var(--accent-solid);
+  color: #fff;
+}
+/* 图表点选追问条（Plotly / ECharts 点击数据点后弹出） */
+.chart-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 22px;
+  background: var(--accent-subtle);
+  border-bottom: 1px solid var(--border-muted);
+  color: var(--fg-default);
+  font-size: var(--text-xs);
+}
+.chart-selection-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); }
+.chart-selection-text strong { color: var(--accent-fg); font-weight: 700; }
+.chart-selection-actions { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.chart-selection-ask {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 10px;
+  border: 0; border-radius: var(--radius-full);
+  background: var(--accent-solid); color: #fff;
+  font-size: var(--text-xs); font-weight: 600; cursor: pointer;
+}
+.chart-selection-ask:hover { background: var(--accent-solid-hover); }
+.chart-selection-clear {
+  width: 24px; height: 24px; display: grid; place-items: center;
+  border: 1px solid var(--border-default); border-radius: var(--radius-full);
+  background: var(--canvas-default); color: var(--fg-muted); cursor: pointer;
+}
+.chart-selection-clear:hover { color: var(--fg-default); background: var(--control-hover); }
 /* 预览操作栏微交互：hover 轻微上浮 + active 归位，与顶栏按钮手感一致 */
 .preview-actions > button { transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
 .preview-actions > button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--shadow-xs); }

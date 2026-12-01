@@ -100,7 +100,7 @@ describe("DatasetOverview", () => {
               unique: 0,
               min: "not-a-number",
               top_values: ["bad", null],
-            },
+            } as unknown as import("../../types").ColumnInfo,
           ],
         }}
       />,
@@ -121,5 +121,78 @@ describe("DatasetOverview", () => {
       />,
     );
     expect(container.querySelector(".quality-dot.is-good")).toBeTruthy();
+  });
+
+  it("渲染迷你直方图 SVG、比例条、偏态/离群/常量/ID 徽标，点击分析此列触发回调", () => {
+    const onAskColumn = vi.fn();
+    const { container } = render(
+      <DatasetOverview
+        onAskColumn={onAskColumn}
+        profile={{
+          row_count: 100,
+          column_count: 4,
+          column_info: [
+            {
+              name: "revenue",
+              dtype: "float64",
+              non_null: 100,
+              unique: 90,
+              missing: 0,
+              min: 10,
+              max: 5000,
+              mean: 320.5,
+              skew: 2.4,
+              outlier_pct: 3.5,
+              histogram: [40, 25, 15, 8, 5, 3, 2, 1, 0, 1],
+              role: "numeric",
+            },
+            {
+              name: "order_id",
+              dtype: "int64",
+              non_null: 100,
+              unique: 100,
+              missing: 0,
+              role: "id",
+            },
+            {
+              name: "env",
+              dtype: "object",
+              non_null: 100,
+              unique: 1,
+              missing: 0,
+              role: "constant",
+              top_values: [{ value: "prod", count: 100 }],
+            },
+            {
+              name: "channel",
+              dtype: "object",
+              non_null: 100,
+              unique: 3,
+              missing: 0,
+              role: "categorical",
+              top_values: [
+                { value: "Online", count: 60 },
+                { value: "Store", count: 30 },
+                { value: "Partner", count: 10 },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+
+    const hist = container.querySelector("svg.quality-mini-hist");
+    expect(hist).toBeTruthy();
+    expect(hist?.querySelectorAll("rect")).toHaveLength(10);
+    expect(container.querySelectorAll(".quality-top-bar-fill").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText("高偏态")).toBeInTheDocument();
+    expect(screen.getByText("离群 3.5%")).toBeInTheDocument();
+    expect(screen.getByText("疑似ID")).toBeInTheDocument();
+    expect(screen.getByText("常量")).toBeInTheDocument();
+
+    const askButtons = screen.getAllByRole("button", { name: "分析此列" });
+    expect(askButtons).toHaveLength(4);
+    askButtons[0].click();
+    expect(onAskColumn).toHaveBeenCalledWith("revenue");
   });
 });

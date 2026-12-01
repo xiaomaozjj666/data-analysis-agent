@@ -51,10 +51,35 @@
 .chat-tool-chip.is-running svg { color: var(--accent-fg); }
 .chat-tool-chip.is-done { color: var(--fg-subtle); }
 .chat-tool-chip.is-done .tool-dot { background: var(--success-fg); }
+.chat-tool-chip.is-error { border-color: var(--danger-border); color: var(--danger-fg); background: var(--danger-subtle); }
+.chat-tool-chip.is-error .tool-dot { background: var(--danger-fg); }
 .chat-tool-chip em { font-style: normal; font-size: 9px; color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
 /* 错误提示 */
 .chat-bubble-error { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--danger-subtle); border: 1px solid var(--danger-border); border-radius: var(--radius-sm); color: var(--danger-fg); font-size: var(--text-xs); }
 /* 追问输入框：紧贴对话列表底部，毛玻璃浮层效果，与主任务输入框风格统一但更紧凑 */
+.followup-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--border-muted);
+  background: var(--canvas-subtle);
+}
+.followup-suggestions-label {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; font-weight: 600; color: var(--fg-muted);
+}
+.followup-suggestions-label svg { color: var(--accent-fg); }
+.followup-suggestion-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.followup-suggestion-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--border-default); border-radius: var(--radius-full);
+  background: var(--canvas-default); color: var(--fg-default);
+  font-size: var(--text-xs); line-height: 1.45; text-align: left; cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+.followup-suggestion-chip:hover:not(:disabled) { border-color: var(--accent-fg); color: var(--accent-fg); background: var(--accent-subtle); }
+.followup-suggestion-chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .follow-up-composer {
   padding: 14px 20px 18px;
   border-top: 1px solid var(--border-muted);

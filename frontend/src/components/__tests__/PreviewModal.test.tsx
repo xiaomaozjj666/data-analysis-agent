@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import PreviewModal from "../PreviewModal";
 import { useSessionStore, useUIStore } from "../../store/useAppStore";
-import type { UseArtifactPreviewResult } from "../../hooks/useArtifactPreview";
+import { injectChartClickBridge, type UseArtifactPreviewResult } from "../../hooks/useArtifactPreview";
 import type { Artifact } from "../../types";
 
 const SAMPLE_ARTIFACT: Artifact = {
@@ -132,5 +132,70 @@ describe("PreviewModal", () => {
 
     fireEvent.keyDown(titleInput, { key: "Enter" });
     expect(preview.editChart).toHaveBeenCalledTimes(1);
+  });
+
+  it("监听 chart-point-click 展示点选条，Plotly 与 ECharts 均支持「追问此图」与「追问此数据点」", () => {
+    const onAskAboutChart = vi.fn();
+    const preview = makePreviewHandle();
+    const echartsArtifact: Artifact = {
+      ...SAMPLE_ARTIFACT,
+      name: "echarts_bar.html",
+      description: "区域营收柱状图",
+      engine: "echarts",
+    };
+    useUIStore.setState({ previewItem: echartsArtifact });
+
+    render(
+      <PreviewModal
+        preview={preview}
+        theme="light"
+        setTheme={vi.fn()}
+        onDownload={vi.fn()}
+        onAskAboutChart={onAskAboutChart}
+      />,
+    );
+
+    // ECharts 也展示「追问此图」（即使隐藏了「编辑」）
+    expect(screen.queryByRole("button", { name: /编辑/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /追问此图/ }));
+    expect(onAskAboutChart).toHaveBeenCalledWith(expect.stringContaining("区域营收柱状图"));
+
+    // 非法 origin 的消息被静默忽略
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://evil.example",
+          data: { type: "chart-point-click", series: "X", name: "Y", value: "999" },
+        }),
+      );
+    });
+    expect(screen.queryByText(/已选中/)).toBeNull();
+
+    // 沙箱 iframe（origin === "null"）点击数据点后展示选中条并支持追问与清除
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          data: { type: "chart-point-click", series: "华东", name: "2025-03", value: "1280" },
+        }),
+      );
+    });
+    expect(screen.getByText(/华东 · 2025-03 = 1280/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /追问此数据点/ }));
+    expect(onAskAboutChart).toHaveBeenLastCalledWith(
+      expect.stringContaining("华东 · 2025-03 = 1280"),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "清除选中" }));
+    expect(screen.queryByText(/华东 · 2025-03 = 1280/)).toBeNull();
+  });
+
+  it("injectChartClickBridge 幂等注入 Plotly 与 ECharts 点击桥接脚本", () => {
+    const raw = "<html><head><title>chart</title></head><body></body></html>";
+    const once = injectChartClickBridge(raw);
+    expect(once).toContain("chart-click-bridge");
+    expect(once).toContain("plotly_click");
+    expect(once).toContain("__echartsInstance");
+    expect(injectChartClickBridge(once)).toBe(once);
   });
 });

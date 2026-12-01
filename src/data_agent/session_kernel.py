@@ -34,6 +34,7 @@ _UPDATE_FIELDS = frozenset(
         "current_node",
         "status",
         "tool_trace",
+        "phase_timings",
     }
 )
 
@@ -43,6 +44,23 @@ def _as_dict_list(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
+
+
+def _as_phase_timings(value: Any) -> dict[str, int]:
+    """把任意值降级为 ``dict[str, int]``；坏类型或负值直接丢弃。"""
+    if not isinstance(value, dict):
+        return {}
+    timings: dict[str, int] = {}
+    for key, raw in value.items():
+        if (
+            isinstance(key, str)
+            and key
+            and isinstance(raw, (int, float))
+            and not isinstance(raw, bool)
+            and raw >= 0
+        ):
+            timings[key] = int(raw)
+    return timings
 
 
 @dataclass
@@ -57,6 +75,7 @@ class SessionKernel:
     #: idle / running / awaiting_approval / completed / cancelled / failed
     status: str = "idle"
     tool_trace: list[dict[str, Any]] = field(default_factory=list)
+    phase_timings: dict[str, int] = field(default_factory=dict)
     updated_at: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +88,7 @@ class SessionKernel:
             "current_node": self.current_node,
             "status": self.status,
             "tool_trace": list(self.tool_trace[-KERNEL_TOOL_TRACE_LIMIT:]),
+            "phase_timings": dict(self.phase_timings),
             "updated_at": self.updated_at,
         }
 
@@ -86,8 +106,17 @@ class SessionKernel:
             current_node=str(payload.get("current_node") or ""),
             status=str(payload.get("status") or "idle"),
             tool_trace=_as_dict_list(payload.get("tool_trace"))[-KERNEL_TOOL_TRACE_LIMIT:],
+            phase_timings=_as_phase_timings(payload.get("phase_timings")),
             updated_at=float(updated_at) if isinstance(updated_at, (int, float)) else None,
         )
+
+    def record_phase_timing(self, node: str, duration_ms: int) -> None:
+        """累计各工作流阶段（节点）耗时（毫秒）。"""
+        if not node:
+            return
+        ms = max(0, int(duration_ms))
+        self.phase_timings[node] = self.phase_timings.get(node, 0) + ms
+        self.updated_at = time.time()
 
     def update(self, **changes: Any) -> None:
         """批量更新白名单字段并刷新 ``updated_at``（未知字段忽略）。"""

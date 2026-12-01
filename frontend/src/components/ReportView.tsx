@@ -40,6 +40,7 @@ interface ReportViewProps {
   replayBusy?: boolean;
   // 送审并核验：把报告正文交给上层（App 切到简报核验 Tab 并注入草稿）。
   onAuditReport?: (reportText: string) => void;
+  model?: string;
 }
 
 // 从 React 子节点提取纯文本：用于给标题生成稳定的 id
@@ -337,6 +338,7 @@ const ReportView = React.memo(function ReportView({
   onReplay,
   replayBusy,
   onAuditReport,
+  model,
 }: ReportViewProps) {
   // copyState: "idle" | "copied" | "failed"。之前只有 copied boolean，
   // 复制失败时静默吞掉错误，用户切到其他应用粘贴才发现是旧内容。
@@ -711,7 +713,7 @@ const ReportView = React.memo(function ReportView({
               送审并核验
             </button>
           )}
-          {!streaming && <UsageChip usage={usage} />}
+          {!streaming && <UsageChip usage={usage} model={model} />}
           {onReplay && (
             <button
               type="button"

@@ -1,5 +1,6 @@
 import { useRef, type RefObject } from "react";
 import { useAppStore } from "../store/useAppStore";
+import { useAnalysisStore } from "../store/useAnalysisStore";
 import { useChatStore } from "../store/useChatStore";
 import { useSessionStore } from "../store/useSessionStore";
 import { api, ApiError, describeApiError, requestHeaders } from "../utils/api";
@@ -107,8 +108,11 @@ function useChatRunner(): UseChatRunnerResult {
           appendToLastAssistant((last) => ({
             ...last,
             tools: [...(last.tools || []), {
-              call_id: data.call_id, name: data.name,
-              status: "running", started_at: data.started_at,
+              call_id: data.call_id,
+              name: data.name,
+              ...(data.input_preview !== undefined ? { input_preview: data.input_preview } : {}),
+              status: "running",
+              started_at: data.started_at,
             }],
           }));
         },
@@ -116,7 +120,13 @@ function useChatRunner(): UseChatRunnerResult {
           appendToLastAssistant((last) => ({
             ...last,
             tools: (last.tools || []).map((t) => t.call_id === data.call_id
-              ? { ...t, status: "done", duration_ms: data.duration_ms }
+              ? {
+                  ...t,
+                  status: data.status === "error" ? "error" : "done",
+                  ...(data.error_code ? { error_code: data.error_code } : {}),
+                  ...(data.output_preview !== undefined ? { output_preview: data.output_preview } : {}),
+                  duration_ms: data.duration_ms,
+                }
               : t),
           }));
         },
@@ -131,6 +141,23 @@ function useChatRunner(): UseChatRunnerResult {
             reasoning: data.reasoning || last.reasoning,
             usage: data.usage || last.usage,
           }));
+          if (data.suggested_followups?.length) {
+            const nextFollowups = data.suggested_followups;
+            useAnalysisStore.getState().setResult((prev) =>
+              prev ? { ...prev, suggested_followups: nextFollowups } : prev,
+            );
+            setSession((current) =>
+              current && current.last_result
+                ? {
+                    ...current,
+                    last_result: {
+                      ...current.last_result,
+                      suggested_followups: nextFollowups,
+                    },
+                  }
+                : current,
+            );
+          }
           if (data.artifacts?.length) {
             setSession((current) => {
               if (!current) return current;

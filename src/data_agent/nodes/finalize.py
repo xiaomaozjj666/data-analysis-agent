@@ -14,6 +14,7 @@ from data_agent.nodes._utils import _message_text
 from data_agent.nodes.state import WorkflowState
 from data_agent.prompts import _FINALIZE_EVIDENCE_BUDGET, _FINALIZE_PER_STEP_MIN_CHARS
 from data_agent.recipe import build_recipe, data_fingerprint, save_recipe
+from data_agent.suggestions import policy_pii_columns, suggest_followups
 from data_agent.verification import render_verification_markdown, save_verification, verify_report
 
 if TYPE_CHECKING:
@@ -114,10 +115,20 @@ def finalize(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, Any]:
         )
     except Exception:
         logger.exception("Failed to persist analysis recipe")
+    final_artifacts = list(agent.workspace.artifacts)
+    final_profile = agent.workspace.profile(sample_rows=5)
+    suggested_followups = suggest_followups(
+        response,
+        profile=final_profile,
+        facts=facts,
+        verification=verification,
+        artifacts=final_artifacts,
+        pii_columns=policy_pii_columns(agent.workspace.root),
+    )
     return {
         "response": response,
-        "artifacts": list(agent.workspace.artifacts),
-        "dataset_profile": agent.workspace.profile(sample_rows=5),
+        "artifacts": final_artifacts,
+        "dataset_profile": final_profile,
         "plan": state.get("plan", []),
         "completed_steps": state.get("completed_steps", []),
         "trace": state.get("trace", []),
@@ -125,4 +136,5 @@ def finalize(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, Any]:
         # 也返回已累计的部分，None 永远不再出现）
         "usage": agent.usage_acc.snapshot(),
         "reasoning": "".join(reasoning_buffer),
+        "suggested_followups": suggested_followups,
     }

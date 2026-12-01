@@ -115,3 +115,58 @@ def test_worker_main_structured_error_in_process(tmp_path):
     payload = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
     assert payload["status"] == "error"
     assert payload["exc_type"] == "KeyError"
+    assert payload["line_no"] == 1
+    assert payload["code_line"] == "result = df['missing']"
+    # 绝不泄露宿主机目录或路径
+    raw_text = json.dumps(payload, ensure_ascii=False)
+    assert str(tmp_path) not in raw_text
+    assert "sandbox_worker" not in raw_text
+
+
+def test_worker_captures_multiline_location_syntax_error_and_redacts_host_paths(tmp_path):
+    from data_agent.sandbox_worker import _sanitize_error_message, main
+
+    code = "x = 1\ny = 2\nresult = df['salez']\n"
+    argv = _write_inputs(tmp_path, code, pd.DataFrame({"sales": [10, 20]}))
+    assert main(argv) == 1
+    payload = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
+    assert payload["line_no"] == 3
+    assert payload["code_line"] == "result = df['salez']"
+    assert str(tmp_path) not in json.dumps(payload, ensure_ascii=False)
+
+    # SyntaxError 同样捕获出错行号与源码行
+    syn_dir = tmp_path / "syn"
+    syn_dir.mkdir()
+    syn_argv = _write_inputs(syn_dir, "a = 1\nif a ==", pd.DataFrame({"sales": [1]}))
+    assert main(syn_argv) == 1
+    syn_payload = json.loads(Path(syn_argv[2]).read_text(encoding="utf-8"))
+    assert syn_payload["exc_type"] == "SyntaxError"
+    assert syn_payload["line_no"] == 2
+    assert syn_payload["code_line"] == "if a =="
+
+    # 路径清理防御函数
+    cleaned = _sanitize_error_message(f"failed at {tmp_path / 'code.py'}", tmp_path / "code.py")
+    assert str(tmp_path) not in cleaned
+    assert "<sandbox>" in cleaned
+
+
+def test_raise_child_error_adds_line_and_fuzzy_column_suggestions():
+    import pytest
+
+    from data_agent.tools._sandbox import _raise_child_error
+
+    with pytest.raises(KeyError) as exc_info:
+        _raise_child_error(
+            {
+                "exc_type": "KeyError",
+                "message": "'salez'",
+                "line_no": 4,
+                "code_line": "result = df['salez'].sum()",
+            },
+            available_columns=["sales", "region", "profit"],
+        )
+    msg = str(exc_info.value)
+    assert "第 4 行出错: result = df['salez'].sum()" in msg
+    assert "相近列名建议" in msg
+    assert "sales" in msg
+    assert "可用列前 20 个" in msg
