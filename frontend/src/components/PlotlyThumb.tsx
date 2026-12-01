@@ -170,6 +170,37 @@ function adaptTracesForDark(data: unknown[]): unknown[] {
   });
 }
 
+// 3D Plotly 系列（surface / scatter3d / mesh3d 等）：在 211×132 缩略图里
+// 右侧 colorbar 会挤掉 ~40% 绘图宽度，统一隐藏色标让 3D 主体居中占满卡片。
+const PLOTLY_3D_TRACE_TYPES = new Set([
+  "surface",
+  "scatter3d",
+  "mesh3d",
+  "cone",
+  "streamtube",
+  "volume",
+  "isosurface",
+]);
+
+function strip3dColorbars(data: unknown[]): unknown[] {
+  if (!Array.isArray(data)) return data;
+  return data.map((trace) => {
+    const record = asRecord(trace);
+    if (!record || typeof record.type !== "string" || !PLOTLY_3D_TRACE_TYPES.has(record.type)) {
+      return trace;
+    }
+    const copy: Record<string, unknown> = { ...record, showscale: false };
+    delete copy.colorbar;
+    const marker = asRecord(copy.marker);
+    if (marker) {
+      const nextMarker: Record<string, unknown> = { ...marker, showscale: false };
+      delete nextMarker.colorbar;
+      copy.marker = nextMarker;
+    }
+    return copy;
+  });
+}
+
 // 全尺寸 figure 直接塞进 209×131 迷你卡：标题/图例/轴名挤占绘图区、
 // 文字与缩略图卡片尺寸不匹配。精简：去标题/图例/轴名，画布与文字
 // 随主题着色（深色主题下与 ECharts 迷你图保持一致），保留全部 trace
@@ -202,12 +233,24 @@ export function simplifyPlotlyForThumb(
   const densityScales = readPlotlyColorscales(srcLayout);
   const density = densityScales !== null;
   const densityColorscale = densityScales ? pickColorscale(densityScales, isDark) : null;
+  const rawData = figure.data ?? [];
+  const hasScene = Boolean(asRecord(layout.scene));
+  const has3dTrace =
+    Array.isArray(rawData) &&
+    rawData.some((trace) => {
+      const t = asRecord(trace)?.type;
+      return typeof t === "string" && PLOTLY_3D_TRACE_TYPES.has(t);
+    });
+  const is3d = hasScene || has3dTrace;
   if (density) {
     // 分面面板标题、"最密 N 条"峰值标注与均值参考线（annotations），峰值框 /
     // 趋势线 / 均值线（shapes）在缩略图里都是压在格子上的文字与线框。
     delete layout.annotations;
     delete layout.shapes;
     // 轴刻度与轴名全部隐掉，留着边距只是浪费 131px 的绘图区
+    layout.margin = { l: 2, r: 2, t: 2, b: 2 };
+  } else if (is3d) {
+    // 3D 场景自带视角空间，去掉 2D 边距让 WebGL 场景铺满 211×132 缩略卡
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
   } else {
     layout.margin = { l: 38, r: 6, t: 6, b: 22 };
@@ -246,32 +289,38 @@ export function simplifyPlotlyForThumb(
       layout[key] = density ? densityAxis(copy, theme.font) : copy;
     }
   }
-  // 3D 场景：把 scene.<axis> 的轴名/刻度字号一并缩到迷你尺寸
-  const scene = layout.scene;
-  if (scene && typeof scene === "object") {
-    const sceneCopy: Record<string, unknown> = { ...(scene as Record<string, unknown>) };
+  // 3D 场景：铺满 domain、背景与轴墙同步主题色，并把 scene.<axis> 的轴名/刻度字号缩到 7px
+  const scene = asRecord(layout.scene);
+  if (scene) {
+    const sceneCopy: Record<string, unknown> = { ...scene };
+    sceneCopy.domain = { x: [0, 1], y: [0, 1] };
+    sceneCopy.bgcolor = theme.paper;
     for (const key of ["xaxis", "yaxis", "zaxis"]) {
-      const axis = sceneCopy[key];
-      if (axis && typeof axis === "object") {
-        const copy: Record<string, unknown> = { ...(axis as Record<string, unknown>) };
-        delete copy.title;
-        copy.tickfont = {
-          ...(copy.tickfont && typeof copy.tickfont === "object" ? (copy.tickfont as Record<string, unknown>) : {}),
-          size: 8,
-          color: theme.font,
-        };
-        sceneCopy[key] = copy;
-      }
+      const axis = asRecord(sceneCopy[key]);
+      const copy: Record<string, unknown> = axis ? { ...axis } : {};
+      delete copy.title;
+      copy.backgroundcolor = theme.paper;
+      copy.gridcolor = theme.grid;
+      copy.zerolinecolor = theme.zeroLine;
+      copy.linecolor = theme.grid;
+      copy.tickfont = {
+        ...(asRecord(copy.tickfont) ?? {}),
+        size: 7,
+        color: theme.font,
+      };
+      sceneCopy[key] = copy;
     }
     layout.scene = sceneCopy;
   }
-  // 密度图要重建 trace（去色标 + 换档位色标），普通图暗色下提亮近黑系列色
-  const rawData = figure.data ?? [];
-  const data = density
-    ? densityTraces(rawData, densityColorscale)
-    : isDark
-      ? adaptTracesForDark(rawData)
-      : rawData;
+  // 密度图要重建 trace（去色标 + 换档位色标），普通图暗色下提亮近黑系列色；
+  // 3D 图同时关掉 per-trace colorbar，避免色标挤占 211×132 缩略图右侧。
+  let data: unknown[];
+  if (density) {
+    data = densityTraces(rawData, densityColorscale);
+  } else {
+    const themed = isDark ? adaptTracesForDark(rawData) : rawData;
+    data = is3d ? strip3dColorbars(themed) : themed;
+  }
   return { data, layout };
 }
 

@@ -265,6 +265,61 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     // 通用精简不变：只去轴名与标题，刻度文字照旧
     expect((layout.xaxis as Record<string, unknown>).title).toBeUndefined();
     expect((layout.xaxis as Record<string, unknown>).showticklabels).toBeUndefined();
+    expect(layout.margin).toEqual({ l: 38, r: 6, t: 6, b: 22 });
+  });
+
+  it("3D scene 缩略图使用紧凑边距、铺满 domain 并隐藏 surface/scatter3d colorbar", () => {
+    const surfaceFig = {
+      data: [
+        {
+          type: "surface",
+          z: [[90, 95], [92, 97]],
+          colorbar: { len: 0.78, thickness: 12, title: { text: "良率(%)" } },
+        },
+        {
+          type: "scatter3d",
+          x: [180, 190],
+          y: [3, 4],
+          z: [91, 96],
+          marker: { size: 3.2, showscale: true, colorbar: { thickness: 10 } },
+        },
+      ],
+      layout: {
+        title: { text: "温度 × 压力 × 良率 3D 曲面" },
+        margin: { l: 8, r: 72, t: 68, b: 8 },
+        scene: {
+          domain: { x: [0, 0.9], y: [0, 1] },
+          xaxis: { title: { text: "温度 (°C)" } },
+          yaxis: { title: { text: "压力 (bar)" } },
+          zaxis: { title: { text: "良率 (%)" } },
+        },
+      },
+    };
+
+    const light = simplifyPlotlyForThumb(surfaceFig, false);
+    expect(light.layout.margin).toEqual({ l: 2, r: 2, t: 2, b: 2 });
+    const lightScene = light.layout.scene as Record<string, unknown>;
+    expect(lightScene.domain).toEqual({ x: [0, 1], y: [0, 1] });
+    expect(lightScene.bgcolor).toBe("#fbfaf5");
+    for (const axisKey of ["xaxis", "yaxis", "zaxis"]) {
+      const axis = lightScene[axisKey] as Record<string, unknown>;
+      expect(axis.title).toBeUndefined();
+      expect(axis.backgroundcolor).toBe("#fbfaf5");
+      expect((axis.tickfont as { size: number }).size).toBe(7);
+    }
+    const [surfaceTrace, scatterTrace] = light.data as Array<Record<string, unknown>>;
+    expect(surfaceTrace.showscale).toBe(false);
+    expect(surfaceTrace.colorbar).toBeUndefined();
+    expect(scatterTrace.showscale).toBe(false);
+    expect((scatterTrace.marker as Record<string, unknown>).showscale).toBe(false);
+    expect((scatterTrace.marker as Record<string, unknown>).colorbar).toBeUndefined();
+
+    // 暗色模式同步 scene 背景与墙面底色，不污染原 figure
+    const dark = simplifyPlotlyForThumb(surfaceFig, true);
+    const darkScene = dark.layout.scene as Record<string, unknown>;
+    expect(darkScene.bgcolor).toBe("#1c2433");
+    expect((darkScene.xaxis as Record<string, unknown>).backgroundcolor).toBe("#1c2433");
+    expect((surfaceFig.data[0] as Record<string, unknown>).colorbar).toBeTruthy();
   });
 
   it("密度元数据缺失或损坏时不抛错：能认出的仍精简，认不出的退回通用行为", () => {

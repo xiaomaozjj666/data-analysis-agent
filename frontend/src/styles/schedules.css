@@ -240,11 +240,25 @@
 
 /* 设置弹层里的语言选择（与既有 settings 表单字段同宽） */
 .language-select {
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
-  padding: 7px 9px;
+  height: 36px;
+  line-height: 34px;
+  padding: 0 30px 0 10px;
+  vertical-align: middle;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  background: var(--canvas-default);
+  background-color: var(--canvas-default);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2364748b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
   color: var(--fg-default);
   font-size: var(--text-sm);
+  cursor: pointer;
 }
+[data-theme="dark"] .language-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2394a3b8' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+}
+.language-select option { background: var(--canvas-default); color: var(--fg-default); }

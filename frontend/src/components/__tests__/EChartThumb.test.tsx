@@ -217,18 +217,235 @@ describe("EChartThumb.simplifyForThumb", () => {
   it("removes 3D axis names and shrinks tick labels in the mini view", () => {
     const option = simplifyForThumb(
       {
-        xAxis3D: { name: "销售额", axisLabel: { fontSize: 10 } },
-        yAxis3D: { name: "利润", axisLabel: { fontSize: 10 } },
-        zAxis3D: { name: "数量", axisLabel: { fontSize: 10 } },
+        xAxis3D: { name: "销售额", nameGap: 22, axisLabel: { fontSize: 10 } },
+        yAxis3D: { name: "利润", nameGap: 22, axisLabel: { fontSize: 10 } },
+        zAxis3D: { name: "数量", nameGap: 22, axisLabel: { fontSize: 10 } },
         series: [{ type: "scatter3D", data: [[1, 2, 3]] }],
       },
       false,
     );
     expect(option.xAxis3D).toEqual(
-      expect.objectContaining({ axisLabel: expect.objectContaining({ fontSize: 8 }) }),
+      expect.objectContaining({
+        name: "",
+        axisLabel: expect.objectContaining({ fontSize: 7, margin: 2 }),
+      }),
     );
-    expect((option.xAxis3D as Record<string, unknown>).name).toBeUndefined();
-    expect((option.zAxis3D as Record<string, unknown>).name).toBeUndefined();
+    // 显式置空串而非删除：避免 echarts-gl 合并默认轴名 "X"/"Y"/"Z"
+    expect((option.xAxis3D as Record<string, unknown>).name).toBe("");
+    expect((option.xAxis3D as Record<string, unknown>).nameGap).toBeUndefined();
+    expect((option.zAxis3D as Record<string, unknown>).name).toBe("");
+    // 纯 3D 图表不注入多余的 2D grid
+    expect(option.grid).toBeUndefined();
+  });
+
+  it("centers 3D grid3D viewport, clamps viewControl distance, and disables autoRotate", () => {
+    const option = simplifyForThumb(
+      {
+        grid3D: {
+          top: 68,
+          bottom: 0,
+          left: 12,
+          right: 12,
+          boxWidth: 102,
+          boxDepth: 84,
+          boxHeight: 70,
+          viewControl: { alpha: 22, beta: 38, distance: 218, autoRotate: true },
+        },
+        xAxis3D: { type: "value", name: "温度(°C)", nameGap: 22 },
+        yAxis3D: { type: "value", name: "振动(mm/s)", nameGap: 22 },
+        zAxis3D: { type: "value", name: "良率(%)", nameGap: 22 },
+        series: [{ type: "scatter3D", data: [[180, 2, 95]] }],
+      },
+      false,
+    );
+    const grid3D = option.grid3D as Record<string, unknown>;
+    expect(grid3D.top).toBe(0);
+    expect(grid3D.bottom).toBe(0);
+    expect(grid3D.left).toBe(0);
+    expect(grid3D.right).toBe(0);
+    expect(grid3D.boxWidth).toBe(102);
+    expect(grid3D.boxDepth).toBe(84);
+    expect(grid3D.boxHeight).toBe(70);
+    expect(grid3D.viewControl).toEqual(
+      expect.objectContaining({
+        alpha: 22,
+        beta: 38,
+        center: [0, 0, 0],
+        distance: 185,
+        autoRotate: false,
+      }),
+    );
+    expect(option.grid).toBeUndefined();
+
+    // 数组形式 grid3D + 过大 box 尺寸等比缩放到 16:10 缩略图安全边界，未设置 distance 默认 185
+    const multi = simplifyForThumb(
+      {
+        grid3D: [
+          { top: 50, boxWidth: 130, boxDepth: 130, boxHeight: 100, viewControl: { alpha: 20 } },
+          { top: 40, boxWidth: 90, boxDepth: 90, boxHeight: 60, viewControl: { distance: 170 } },
+        ],
+        series: [{ type: "scatter3D", data: [[1, 2, 3]] }],
+      },
+      true,
+    );
+    const grids = multi.grid3D as Array<Record<string, unknown>>;
+    expect(grids[0].top).toBe(0);
+    expect(grids[0].boxHeight).toBeLessThanOrEqual(72);
+    expect(grids[0].boxWidth).toBeLessThanOrEqual(105);
+    expect((grids[0].viewControl as { distance: number }).distance).toBe(185);
+    expect((grids[1].viewControl as { distance: number }).distance).toBe(170);
+  });
+
+  it("tightens treemap, funnel, sankey, and sunburst thumbnails without 2D grid", () => {
+    const treemap = simplifyForThumb(
+      {
+        series: [
+          {
+            type: "treemap",
+            top: 62,
+            bottom: 36,
+            left: 12,
+            right: 12,
+            roam: true,
+            breadcrumb: { bottom: 6, height: 20 },
+            upperLabel: { show: true, height: 22, color: "#ffffff" },
+            label: { show: true, fontSize: 11, formatter: "{b}\n{c}万" },
+            data: [{ name: "华东", value: 331.2 }],
+          },
+        ],
+      },
+      false,
+    );
+    const tm = (treemap.series as Array<Record<string, unknown>>)[0];
+    expect(tm.top).toBe(4);
+    expect(tm.bottom).toBe(4);
+    expect(tm.left).toBe(4);
+    expect(tm.right).toBe(4);
+    expect(tm.roam).toBe(false);
+    expect(tm.breadcrumb).toEqual({ show: false });
+    expect(tm.label).toEqual(expect.objectContaining({ fontSize: 8, overflow: "truncate" }));
+    expect(tm.upperLabel).toEqual({ show: false });
+    expect(tm.itemStyle).toEqual(expect.objectContaining({ borderColor: "#fbfaf5", borderWidth: 1, gapWidth: 1 }));
+    expect(treemap.grid).toBeUndefined();
+
+    const darkTreemap = simplifyForThumb(
+      { series: [{ type: "treemap", itemStyle: { borderColor: "#ffffff", borderWidth: 2 }, data: [{ name: "华东", value: 10 }] }] },
+      true,
+    );
+    expect((darkTreemap.series as Array<Record<string, unknown>>)[0].itemStyle).toEqual(
+      expect.objectContaining({ borderColor: "#1c2433", borderWidth: 1, gapWidth: 1 }),
+    );
+
+    const flow = simplifyForThumb(
+      {
+        series: [
+          { type: "funnel", top: 60, bottom: 40, left: 40, right: 40, data: [{ name: "曝光", value: 100 }] },
+          { type: "sankey", top: 50, bottom: 30, data: [{ name: "A" }], links: [] },
+          { type: "sunburst", center: ["40%", "60%"], radius: ["0%", "50%"], label: { show: true }, data: [] },
+        ],
+      },
+      false,
+    );
+    const [funnel, sankey, sunburst] = flow.series as Array<Record<string, unknown>>;
+    expect(funnel).toEqual(expect.objectContaining({ top: 6, bottom: 6, left: 8, right: 8 }));
+    expect((funnel.label as { fontSize: number }).fontSize).toBe(8);
+    expect(sankey).toEqual(expect.objectContaining({ top: 6, bottom: 6, left: 8, right: 8 }));
+    expect(sunburst.center).toEqual(["50%", "50%"]);
+    expect(sunburst.radius).toEqual(["10%", "88%"]);
+    expect((sunburst.label as { show: boolean }).show).toBe(false);
+    expect(flow.grid).toBeUndefined();
+  });
+
+  it("recenters single pie/donut while leaving multi-pie subplots untouched", () => {
+    const donut = simplifyForThumb(
+      {
+        series: [
+          {
+            type: "pie",
+            radius: ["36%", "58%"],
+            center: ["42%", "57%"],
+            label: { show: true, fontSize: 11, lineHeight: 15 },
+            labelLine: { length: 10, length2: 10 },
+            data: [{ name: "抖音直播", value: 405.1 }],
+          },
+        ],
+      },
+      false,
+    );
+    const s = (donut.series as Array<Record<string, unknown>>)[0];
+    expect(s.center).toEqual(["50%", "50%"]);
+    expect(s.radius).toEqual(["36%", "68%"]);
+    expect(s.label).toEqual(expect.objectContaining({ fontSize: 8, lineHeight: 10 }));
+    expect(s.labelLine).toEqual({ length: 5, length2: 6 });
+    expect(donut.grid).toBeUndefined();
+
+    const solidPie = simplifyForThumb(
+      { series: [{ type: "pie", radius: "50%", center: ["35%", "60%"], data: [{ name: "A", value: 1 }] }] },
+      false,
+    );
+    expect((solidPie.series as Array<Record<string, unknown>>)[0].radius).toBe("68%");
+
+    // 多饼图子图：保留原有子图坐标与半径，避免叠在一起
+    const multiPie = simplifyForThumb(
+      {
+        series: [
+          { type: "pie", radius: "40%", center: ["25%", "50%"], data: [{ name: "A", value: 1 }] },
+          { type: "pie", radius: "40%", center: ["75%", "50%"], data: [{ name: "B", value: 2 }] },
+        ],
+      },
+      false,
+    );
+    const pies = multiPie.series as Array<Record<string, unknown>>;
+    expect(pies[0].center).toEqual(["25%", "50%"]);
+    expect(pies[1].center).toEqual(["75%", "50%"]);
+    expect(pies[0].radius).toBe("40%");
+  });
+
+  it("recenters single radar (object or 1-item array) and keeps multi-radar intact", () => {
+    const single = simplifyForThumb(
+      {
+        radar: {
+          center: ["50%", "60%"],
+          radius: "50%",
+          nameGap: 8,
+          axisName: { fontSize: 11, color: "#4b5563" },
+          indicator: [{ name: "留存率(%)", max: 100 }],
+        },
+        series: [{ type: "radar", data: [{ name: "Pro", value: [89] }] }],
+      },
+      true,
+    );
+    expect(single.radar).toEqual(
+      expect.objectContaining({
+        center: ["50%", "52%"],
+        radius: "62%",
+        nameGap: 3,
+        axisName: expect.objectContaining({ fontSize: 8, color: "#9aa0a6" }),
+      }),
+    );
+    expect(single.grid).toBeUndefined();
+
+    const singleArray = simplifyForThumb(
+      {
+        radar: [{ center: ["50%", "62%"], radius: "48%", indicator: [{ name: "NPS", max: 100 }] }],
+        series: [{ type: "radar", data: [{ name: "Pro", value: [70] }] }],
+      },
+      false,
+    );
+    expect((singleArray.radar as Array<Record<string, unknown>>)[0].center).toEqual(["50%", "52%"]);
+
+    const multiRadar = simplifyForThumb(
+      {
+        radar: [
+          { center: ["25%", "50%"], radius: "40%", indicator: [{ name: "A", max: 100 }] },
+          { center: ["75%", "50%"], radius: "40%", indicator: [{ name: "B", max: 100 }] },
+        ],
+        series: [{ type: "radar", data: [] }],
+      },
+      false,
+    );
+    expect((multiRadar.radar as Array<Record<string, unknown>>)[0].center).toEqual(["25%", "50%"]);
+    expect((multiRadar.radar as Array<Record<string, unknown>>)[1].center).toEqual(["75%", "50%"]);
   });
 
   it("scales down markPoints and bakes formatted static labels", () => {

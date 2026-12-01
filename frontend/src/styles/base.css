@@ -12,7 +12,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
-button, input, textarea { font: inherit; letter-spacing: inherit; }
+button, input, textarea, select { font: inherit; letter-spacing: inherit; }
 button {
   cursor: pointer;
   transition:

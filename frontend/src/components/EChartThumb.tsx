@@ -342,12 +342,13 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
         : "item";
     output.tooltip = {
       trigger,
+      confine: true,
       backgroundColor: isDark ? "#232b3a" : "#ffffff",
       borderColor: isDark ? "#3a4258" : "#d8dce3",
       textStyle: { color: isDark ? "#e8ebf0" : "#333a45" },
     };
   } else {
-    output.tooltip = { trigger: "item" };
+    output.tooltip = { trigger: "item", confine: true };
   }
 
   const ax = (axis: unknown): unknown => {
@@ -371,21 +372,93 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
   if (Array.isArray(output.yAxis)) output.yAxis = output.yAxis.map(axisMapper);
   else if (output.yAxis) output.yAxis = axisMapper(output.yAxis);
 
-  // 3D 轴（xAxis3D 等）：轴名（销售额/利润/数量）与轴刻度在 209×131
-  // 小卡里重叠成文字团，一并删除；刻度字号降到 8
+  // 3D 轴（xAxis3D 等）：echarts-gl 缺省会把 undefined name 回填成 "X"/"Y"/"Z"，
+  // 显式置空串并去掉 nameGap 避免轴名与刻度在 211×132 小卡里重叠成文字团；
+  // 刻度字号缩到 7px、间距缩到 2px。
+  const ax3d = (axis: unknown): unknown => {
+    const record = asRecord(axis);
+    if (!record) return axis;
+    const a: Record<string, unknown> = { ...record };
+    a.name = "";
+    delete a.nameGap;
+    a.axisLabel = {
+      ...(asRecord(a.axisLabel) ?? {}),
+      fontSize: 7,
+      margin: 2,
+      color: textColor,
+    };
+    a.nameTextStyle = { fontSize: 7 };
+    if (typeof a.axisLine !== "object") {
+      a.axisLine = { lineStyle: { color: axisColor } };
+    }
+    return a;
+  };
   for (const key of ["xAxis3D", "yAxis3D", "zAxis3D"]) {
     const axis = output[key];
-    if (axis && typeof axis === "object") {
-      const a: Record<string, unknown> = { ...(axis as Record<string, unknown>) };
-      delete a.name;
-      a.axisLabel = {
-        ...((a.axisLabel as Record<string, unknown> | undefined) ?? {}),
-        fontSize: 8,
-        color: textColor,
-      };
-      a.nameTextStyle = { fontSize: 8 };
-      output[key] = a;
+    if (Array.isArray(axis)) output[key] = axis.map(ax3d);
+    else if (axis && typeof axis === "object") output[key] = ax3d(axis);
+  }
+
+  // 3D 容器（grid3D，对象或数组）：全图常带 top: 68 给标题/图例让位，
+  // 落进 132px 高缩略图会吃掉一半以上高度导致 3D 立方体被截断在底边。
+  // 清零四边留白、把相机聚焦到 [0,0,0]、收紧过大视距并关闭自动旋转。
+  const normalizeGrid3D = (entry: unknown): unknown => {
+    const record = asRecord(entry);
+    if (!record) return entry;
+    const copy: Record<string, unknown> = { ...record };
+    copy.top = 0;
+    copy.bottom = 0;
+    copy.left = 0;
+    copy.right = 0;
+    delete copy.width;
+    delete copy.height;
+
+    const rawW = typeof copy.boxWidth === "number" && Number.isFinite(copy.boxWidth) ? copy.boxWidth : 100;
+    const rawD = typeof copy.boxDepth === "number" && Number.isFinite(copy.boxDepth) ? copy.boxDepth : 100;
+    const rawH = typeof copy.boxHeight === "number" && Number.isFinite(copy.boxHeight) ? copy.boxHeight : 100;
+    const scale = Math.min(1, 105 / Math.max(rawW, rawD), 72 / rawH);
+    if (scale < 1) {
+      copy.boxWidth = Math.round(rawW * scale);
+      copy.boxDepth = Math.round(rawD * scale);
+      copy.boxHeight = Math.round(rawH * scale);
     }
+
+    const vc = asRecord(copy.viewControl) ?? {};
+    const rawDist = typeof vc.distance === "number" && Number.isFinite(vc.distance) ? vc.distance : undefined;
+    const distance = rawDist === undefined ? 185 : rawDist > 195 ? 185 : rawDist;
+    copy.viewControl = {
+      ...vc,
+      center: [0, 0, 0],
+      distance,
+      autoRotate: false,
+    };
+    if (typeof copy.axisLine !== "object") {
+      copy.axisLine = { lineStyle: { color: axisColor } };
+    }
+    return copy;
+  };
+  if (Array.isArray(output.grid3D)) output.grid3D = output.grid3D.map(normalizeGrid3D);
+  else if (output.grid3D && typeof output.grid3D === "object") output.grid3D = normalizeGrid3D(output.grid3D);
+
+  // 单雷达坐标系居中放大（多雷达子图保留原有坐标布局）
+  const normalizeRadar = (entry: unknown): unknown => {
+    const record = asRecord(entry);
+    if (!record) return entry;
+    const existingAxisName = asRecord(record.axisName) ?? asRecord(record.name) ?? {};
+    const copy: Record<string, unknown> = {
+      ...record,
+      center: ["50%", "52%"],
+      radius: "62%",
+      nameGap: 3,
+      axisName: { ...existingAxisName, fontSize: 8, color: textColor },
+    };
+    delete copy.name;
+    return copy;
+  };
+  if (Array.isArray(output.radar)) {
+    if (output.radar.length === 1) output.radar = [normalizeRadar(output.radar[0])];
+  } else if (output.radar && typeof output.radar === "object") {
+    output.radar = normalizeRadar(output.radar);
   }
 
   // 全局文字统一主题色，画布上才可读
@@ -394,11 +467,68 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
   // 峰谷大头针（42px）在 131px 高卡片里过大且顶部被裁：缩小并预先把
   // formatter 换成格式化好的静态文本（函数字符串剥离后默认会显示
   // 裸值 148062，"效果粗糙"）。markLine 均值同理。
+  // 同时对非 2D-grid 系列（treemap/sunburst/funnel/sankey/单 pie）收紧边距与居中。
   let gridTop = 14;
   if (Array.isArray(output.series)) {
+    const pieCount = output.series.filter((item) => asRecord(item)?.type === "pie").length;
     for (const item of output.series) {
       if (!item || typeof item !== "object") continue;
       const s = item as Record<string, unknown>;
+      const type = typeof s.type === "string" ? s.type : "";
+
+      if (type === "treemap") {
+        s.top = 4;
+        s.bottom = 4;
+        s.left = 4;
+        s.right = 4;
+        s.roam = false;
+        s.breadcrumb = { show: false };
+        s.upperLabel = { show: false };
+        const label = asRecord(s.label);
+        if (label && label.show !== false) {
+          s.label = { ...label, fontSize: 8, overflow: "truncate" };
+        }
+        const itemStyle = asRecord(s.itemStyle) ?? {};
+        s.itemStyle = {
+          ...itemStyle,
+          borderColor: isDark ? "#1c2433" : "#fbfaf5",
+          borderWidth: 1,
+          gapWidth: 1,
+        };
+      } else if (type === "funnel" || type === "sankey") {
+        s.top = 6;
+        s.bottom = 6;
+        s.left = 8;
+        s.right = 8;
+        const label = asRecord(s.label);
+        if (!label || label.show !== false) {
+          s.label = { ...(label ?? {}), fontSize: 8 };
+        }
+      } else if (type === "sunburst") {
+        s.center = ["50%", "50%"];
+        s.radius = ["10%", "88%"];
+        s.label = { ...(asRecord(s.label) ?? {}), show: false };
+      } else if (type === "pie" && pieCount === 1) {
+        s.center = ["50%", "50%"];
+        if (Array.isArray(s.radius) && s.radius.length >= 2) {
+          const inner = s.radius[0];
+          const innerPct = typeof inner === "string" && inner.endsWith("%") ? parseFloat(inner) : NaN;
+          const nextInner = Number.isFinite(innerPct) && innerPct <= 55 ? inner : "36%";
+          s.radius = [nextInner, "68%"];
+        } else {
+          s.radius = "68%";
+        }
+        const label = asRecord(s.label);
+        if (!label || label.show !== false) {
+          s.label = { ...(label ?? {}), fontSize: 8, lineHeight: 10, color: textColor };
+          s.labelLine = { ...(asRecord(s.labelLine) ?? {}), length: 5, length2: 6 };
+        }
+        const itemStyle = asRecord(s.itemStyle);
+        if (isDark && itemStyle && typeof itemStyle.borderColor === "string" && /^#fff(?:fff)?$/i.test(itemStyle.borderColor.trim())) {
+          s.itemStyle = { ...itemStyle, borderColor: "#1c2433" };
+        }
+      }
+
       const data = Array.isArray(s.data) ? s.data : [];
       const nums: number[] = [];
       for (const v of data) {
@@ -438,9 +568,23 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
   // 避免柱状图/折线图顶部网格线贴边被卡片裁切）。
   // 密度图例外：多 grids 的几何由后端按面板比例给出（series 用 gridIndex
   // 引用），不能被单个 grid 覆盖，只收紧数值型内边距。
-  output.grid = density
-    ? densityGrids(output.grid)
-    : { left: 4, right: 10, top: gridTop, bottom: 6, containLabel: true };
+  // 非 2D-grid 图表（纯 3D / pie / radar / treemap / sunburst / funnel / sankey）
+  // 不注入多余的 2D grid。
+  const has2dGrid =
+    Boolean(output.xAxis || output.yAxis || output.grid) ||
+    (Array.isArray(output.series) &&
+      output.series.some((item) => {
+        const t = asRecord(item)?.type;
+        return (
+          typeof t === "string" &&
+          ["bar", "line", "scatter", "effectScatter", "boxplot", "candlestick", "heatmap", "pictorialBar", "custom"].includes(t)
+        );
+      }));
+  if (density) {
+    output.grid = densityGrids(output.grid);
+  } else if (has2dGrid) {
+    output.grid = { left: 4, right: 10, top: gridTop, bottom: 6, containLabel: true };
+  }
   // 柱状图数值标签：预格式化静态文本（在 markPoint 数值提取之后，
   // 不能把数据项提前转成对象）
   bakeBarValueLabels(output);

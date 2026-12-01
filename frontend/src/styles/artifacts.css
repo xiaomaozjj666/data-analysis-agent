@@ -52,8 +52,9 @@
    一致的比例与外观——都是"完整图表小卡片"居中显示（height 由容器
    确定、aspect-ratio 推出宽度，与 Plotly img 的 contain 结果一致），
    四张卡片在产物页大小统一。失败时回退占位 */
-.echart-thumb { height: calc(100% - 8px); aspect-ratio: 16 / 10; max-width: calc(100% - 8px); border-radius: 4px; background: #fbfaf5; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); overflow: visible; }
-.echart-thumb svg { display: block; width: 100%; height: 100%; }
+.echart-thumb { height: calc(100% - 8px); aspect-ratio: 16 / 10; max-width: calc(100% - 8px); border-radius: 4px; background: #fbfaf5; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); overflow: hidden; }
+.echart-thumb svg,
+.echart-thumb canvas { display: block; width: 100%; height: 100%; border-radius: 4px; }
 .echart-thumb-fallback { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--accent-fg); background: var(--canvas-subtle); border-radius: 4px; }
 .echart-thumb-fallback small { color: var(--fg-subtle); font-size: var(--text-xs); font-weight: 500; letter-spacing: 0.02em; }
 
@@ -96,7 +97,29 @@
 .artifact-controls button { height: 28px; padding: 0 12px; display: inline-flex; align-items: center; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--canvas-default); color: var(--fg-muted); font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: all var(--duration-fast) var(--ease-out); }
 .artifact-controls button:hover { border-color: var(--accent-fg); color: var(--accent-fg); background: var(--accent-subtle); }
 .artifact-controls button.active { border-color: var(--accent-fg); background: var(--accent-solid); color: #fff; }
-.artifact-controls select { height: 28px; padding: 0 8px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--canvas-default); color: var(--fg-default); font-size: var(--text-xs); cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out); }
+.artifact-controls select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  line-height: 26px;
+  padding: 0 26px 0 10px;
+  vertical-align: middle;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--canvas-default);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2364748b' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  color: var(--fg-default);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+[data-theme="dark"] .artifact-controls select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2394a3b8' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+}
+.artifact-controls select option { background: var(--canvas-default); color: var(--fg-default); }
 .artifact-controls select:hover { border-color: var(--accent-fg); }
 .artifact-controls select:focus-visible { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
 
