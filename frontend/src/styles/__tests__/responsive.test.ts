@@ -41,14 +41,17 @@ describe("移动端响应式与布局防回归契约", () => {
     expect(dataTableCss).toMatch(/\.data-mode-switch\s*\{[^}]*flex-wrap:\s*wrap;[^}]*max-width:\s*100%;/);
   });
 
-  it("原生 select 继承字体并统一自定义居中下拉样式，防止 Windows Chromium 文字上浮", () => {
+  it("原生 select 继承字体并统一自定义居中下拉样式，防止 Windows Chromium 文字上浮与重复箭头", () => {
     expect(baseCss).toMatch(/button,\s*input,\s*textarea,\s*select\s*\{\s*font:\s*inherit;\s*letter-spacing:\s*inherit;\s*\}/);
     expect(artifactsCss).toMatch(/\.artifact-controls\s+select\s*\{[^}]*appearance:\s*none;[^}]*height:\s*28px;[^}]*line-height:\s*26px;/);
     expect(artifactsCss).toMatch(/\[data-theme="dark"\]\s+\.artifact-controls\s+select\s*\{[^}]*background-image:\s*url\(/);
+    expect(artifactsCss).toMatch(/^\.artifact-controls\s+select::picker-icon\s*\{\s*display:\s*none;\s*\}/m);
     expect(dataTableCss).toMatch(/\.sql-limit-select\s+select\s*\{[^}]*appearance:\s*none;[^}]*height:\s*28px;[^}]*line-height:\s*26px;/);
     expect(dataTableCss).toMatch(/\[data-theme="dark"\]\s+\.sql-limit-select\s+select\s*\{[^}]*background-image:\s*url\(/);
+    expect(dataTableCss).toMatch(/^\.sql-limit-select\s+select::picker-icon\s*\{\s*display:\s*none;\s*\}/m);
     expect(schedulesCss).toMatch(/\.language-select\s*\{[^}]*appearance:\s*none;[^}]*height:\s*36px;[^}]*line-height:\s*34px;/);
     expect(schedulesCss).toMatch(/\[data-theme="dark"\]\s+\.language-select\s*\{[^}]*background-image:\s*url\(/);
+    expect(schedulesCss).toMatch(/^\.language-select::picker-icon\s*\{\s*display:\s*none;\s*\}/m);
   });
 
   it("ECharts 缩略图容器裁切圆角并同时约束 SVG 与 WebGL canvas", () => {

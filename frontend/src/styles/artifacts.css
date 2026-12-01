@@ -119,6 +119,7 @@
 [data-theme="dark"] .artifact-controls select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2394a3b8' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
 }
+.artifact-controls select::picker-icon { display: none; }
 .artifact-controls select option { background: var(--canvas-default); color: var(--fg-default); }
 .artifact-controls select:hover { border-color: var(--accent-fg); }
 .artifact-controls select:focus-visible { outline: none; border-color: var(--accent-fg); box-shadow: 0 0 0 2px var(--accent-ring); }
