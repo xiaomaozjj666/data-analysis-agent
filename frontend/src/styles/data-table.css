@@ -1,6 +1,6 @@
 /* ---------- 数据预览表 ---------- */
 .data-view, .artifact-view { padding-top: 28px; }
-.section-title { min-height: 44px; display: flex; align-items: flex-start; justify-content: space-between; }
+.section-title { min-height: 44px; display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; }
 .section-title > small { color: var(--fg-muted); font-size: var(--text-xs); }
 .table-wrap { max-width: 100%; margin-top: 18px; overflow: auto; max-height: 560px; background: var(--canvas-default); border: 1px solid var(--border-default); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
 table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); white-space: nowrap; }
@@ -202,15 +202,18 @@ tbody tr:hover td { background: var(--accent-subtle); }
 .data-table-completeness-fill.is-warn { background: var(--attention-fg); opacity: 0.85; }
 .data-table-completeness-fill.is-bad { background: var(--danger-fg); opacity: 0.9; }
 
-/* ---------- 数据 Tab 模式切换（原始记录 / SQL 探索器） ---------- */
+/* ---------- 数据 Tab 模式切换（原始记录 / 字段画像 / SQL 探索器） ---------- */
 .data-mode-switch {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
+  max-width: 100%;
   padding: 3px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--canvas-subtle);
+  box-sizing: border-box;
 }
 .data-mode-switch button {
   height: 28px;

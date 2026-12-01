@@ -222,3 +222,97 @@ def test_suggestions_cover_dtype_inference_object_result_and_policy_pii_helper(t
     assert policy_pii_columns(tmp_path) == ("phone",)
     (tmp_path / "audit_policy.json").write_text("{broken", encoding="utf-8")
     assert policy_pii_columns(tmp_path) == ()
+
+
+def test_session_payload_backfills_suggested_followups_and_respects_pii(tmp_path):
+    """历史完成会话缺少 suggested_followups 时，_session_payload 应确定性回填并遵守 PII 策略。"""
+    from data_agent._registry_payloads import _session_payload
+    from data_agent.audit_policy import save_policy
+
+    runs_dir = tmp_path / "runs"
+    ws = DataWorkspace(runs_dir, session_id="legacy_backfill")
+    csv_path = ws.input_dir / "sales.csv"
+    pd.DataFrame(
+        {
+            "region": ["East", "West", "North", "East", "West"],
+            "sales": [100.0, 220.0, 150.0, 130.0, 9500.0],
+            "secret_tag": ["vip1", "vip2", "vip3", "vip4", "vip5"],
+            "phone": ["13800000001", "13800000002", "13800000003", "13800000004", "13800000005"],
+        }
+    ).to_csv(csv_path, index=False)
+    ws.load(csv_path)
+    save_policy(ws.root, {"principal_id": "analyst", "claims": {}, "pii_columns": ["secret_tag"]})
+
+    chart_path = ws.artifacts_dir / "sales_by_region.html"
+    chart_path.write_text("<html><body>chart</body></html>", encoding="utf-8")
+    ws.register_artifact(chart_path, kind="visualization", description="各地区销售额对比")
+
+    manifest = ws.root / "session.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "id": "legacy_backfill",
+                "filename": "sales.csv",
+                "analysis_status": "completed",
+                "last_result": {
+                    "response": "已完成基础汇总分析。",
+                    "trace": [],
+                    "plan": [],
+                    "completed_steps": [],
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    reg = SessionRegistry(runs_dir, max_sessions=10, ttl_hours=1)
+    record = reg.get("legacy_backfill")
+    assert record.last_result is not None
+    assert record.last_result.suggested_followups == []
+
+    payload = _session_payload("legacy_backfill", record)
+    followups = payload["last_result"]["suggested_followups"]
+    assert isinstance(followups, list)
+    assert 1 <= len(followups) <= 4
+    joined = " ".join(followups)
+    assert "各地区销售额对比" in joined or "sales" in joined
+    assert "secret_tag" not in joined
+    assert "phone" not in joined
+    # 不污染内存 record（避免跨访问策略泄漏）
+    assert record.last_result.suggested_followups == []
+
+
+def test_session_payload_preserves_existing_suggested_followups(tmp_path):
+    """已有非空 suggested_followups 的会话应原样保留，不被回填覆盖。"""
+    from data_agent._registry_payloads import _session_payload
+
+    runs_dir = tmp_path / "runs"
+    ws = DataWorkspace(runs_dir, session_id="has_followups")
+    csv_path = ws.input_dir / "data.csv"
+    pd.DataFrame({"region": ["East", "West"], "sales": [10, 20]}).to_csv(csv_path, index=False)
+    ws.load(csv_path)
+    existing = ["按季度拆分华东增速", "对比客单价与订单量变化"]
+    (ws.root / "session.json").write_text(
+        json.dumps(
+            {
+                "id": "has_followups",
+                "filename": "data.csv",
+                "analysis_status": "completed",
+                "last_result": {
+                    "response": "分析完成",
+                    "trace": [],
+                    "plan": [],
+                    "completed_steps": [],
+                    "suggested_followups": existing,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    reg = SessionRegistry(runs_dir, max_sessions=10, ttl_hours=1)
+    record = reg.get("has_followups")
+    payload = _session_payload("has_followups", record)
+    assert payload["last_result"]["suggested_followups"] == existing

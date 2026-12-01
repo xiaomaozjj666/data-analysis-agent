@@ -365,10 +365,22 @@ def _session_payload(session_id: str, record: SessionRecord) -> dict[str, Any]:
         except (OSError, UnicodeError, json.JSONDecodeError):
             demo = None
 
-    from data_agent.suggestions import suggest_starter_tasks
+    from data_agent.suggestions import suggest_followups, suggest_starter_tasks
 
     policy_pii = tuple(policy.get("pii_columns") or ()) if policy else ()
     suggested_tasks = suggest_starter_tasks(profile, pii_columns=policy_pii)
+
+    last_result_payload: dict[str, Any] | None = None
+    if record.last_result is not None:
+        last_result_payload = _result_payload(session_id, record.last_result)
+        if not last_result_payload.get("suggested_followups"):
+            last_result_payload["suggested_followups"] = suggest_followups(
+                record.last_result,
+                profile,
+                verification=getattr(record.last_result, "verification", None),
+                artifacts=record.workspace.artifacts or record.last_result.artifacts,
+                pii_columns=policy_pii,
+            )
 
     payload = {
         "id": session_id,
@@ -383,11 +395,7 @@ def _session_payload(session_id: str, record: SessionRecord) -> dict[str, Any]:
         "analysis_started_at": record.analysis_started_at,
         "analysis_completed_at": record.analysis_completed_at,
         "elapsed_seconds": _elapsed_seconds(record),
-        "last_result": (
-            _result_payload(session_id, record.last_result)
-            if record.last_result is not None
-            else None
-        ),
+        "last_result": last_result_payload,
         # plan_only 模式产出的待审批计划，前端据此渲染审批面板；
         # 为 None 表示当前没有待审批计划。
         "pending_plan": record.pending_plan,

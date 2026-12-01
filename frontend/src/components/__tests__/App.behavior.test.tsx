@@ -80,7 +80,23 @@ vi.mock("../../components/TaskBox", () => ({
 }));
 vi.mock("../../components/MetricsEditor", () => ({ default: () => <div data-testid="metrics-editor" /> }));
 vi.mock("../../components/DatasetOverview", () => ({
-  default: (props: { profile?: unknown }) => <div data-testid="dataset-overview">{JSON.stringify(props.profile)}</div>,
+  default: (props: {
+    profile?: unknown;
+    hideHeader?: boolean;
+    onAskColumn?: (col: string) => void;
+  }) => (
+    <div
+      data-testid="dataset-overview"
+      data-hide-header={String(Boolean(props.hideHeader))}
+    >
+      {JSON.stringify(props.profile)}
+      {props.onAskColumn && (
+        <button type="button" onClick={() => props.onAskColumn?.("sales")}>
+          ask-col-sales
+        </button>
+      )}
+    </div>
+  ),
 }));
 vi.mock("../../components/CommentsPanel", () => ({
   default: () => <div data-testid="comments-panel" />,
@@ -136,6 +152,7 @@ vi.mock("../../components/ReportView", () => ({
   ),
 }));
 vi.mock("../../components/DataTable", () => ({ default: () => <div data-testid="data-table" /> }));
+vi.mock("../../components/SqlExplorer", () => ({ default: () => <div data-testid="sql-explorer" /> }));
 vi.mock("../../components/HelpPanel", () => ({
   default: (props: { onClose: () => void }) => (
     <div data-testid="help-panel"><button type="button" onClick={props.onClose}>close-help</button></div>
@@ -1323,5 +1340,75 @@ describe("App 行为", () => {
     expect(offlinePill).toHaveClass("is-offline");
     expect(offlinePill).toHaveTextContent("连接中");
     second.unmount();
+  });
+
+  it("数据 Tab 支持原始记录/字段画像/SQL 切换，已完成会话点击字段指标直达字段画像", async () => {
+    const { container } = await renderApp((url, options) => {
+      if (url === "/api/sessions/s2") {
+        return Promise.resolve(
+          sessionPayload({
+            id: "s2",
+            filename: "completed.csv",
+            analysis_status: "completed",
+            last_result: {
+              response: "已完成报告",
+              artifacts: [],
+              plan: [],
+              completed_steps: [],
+              suggested_followups: ["继续追问"],
+            },
+          }),
+        );
+      }
+      return baseApi(url, options);
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "open-s2" }));
+    expect(await screen.findByTestId("report-view")).toHaveTextContent("已完成报告");
+    // 已完成会话在分析 Tab 显示报告，不显示 DatasetOverview
+    expect(screen.queryByTestId("dataset-overview")).not.toBeInTheDocument();
+
+    // 点击「字段」指标卡 → 直达数据 Tab + 字段画像子模式（带 hideHeader）
+    const fieldsMetric = screen.getByTitle("查看字段画像与分布");
+    fireEvent.click(fieldsMetric);
+    expect(useAppStoreForTest().activeTab).toBe("data");
+
+    const modeSwitch = container.querySelector(".data-mode-switch") as HTMLElement;
+    expect(modeSwitch).toBeTruthy();
+    const modeTabs = within(modeSwitch).getAllByRole("tab");
+    expect(modeTabs.map((tab) => tab.textContent)).toEqual([
+      "原始记录 (前 100 行)",
+      "字段画像",
+      "SQL 探索器",
+    ]);
+    expect(modeTabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { level: 2, name: "字段质量" })).toBeInTheDocument();
+    const overview = await screen.findByTestId("dataset-overview");
+    expect(overview).toHaveAttribute("data-hide-header", "true");
+
+    // 切到 SQL 探索器
+    fireEvent.click(modeTabs[2]);
+    expect(modeTabs[2]).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("sql-explorer")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "SQL 探索器" })).toBeInTheDocument();
+
+    // 切回原始记录
+    fireEvent.click(modeTabs[0]);
+    expect(modeTabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByTestId("data-table")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "原始记录" })).toBeInTheDocument();
+
+    // 点击「字段」后，再点「记录」指标卡切回 preview 模式
+    fireEvent.click(fieldsMetric);
+    expect(await screen.findByTestId("dataset-overview")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("查看数据预览"));
+    expect(useAppStoreForTest().activeTab).toBe("data");
+    expect(await screen.findByTestId("data-table")).toBeInTheDocument();
+
+    // 字段画像内点击「分析此列」切回分析 Tab 并填入针对该列的任务
+    fireEvent.click(fieldsMetric);
+    fireEvent.click(await screen.findByRole("button", { name: "ask-col-sales" }));
+    expect(useAppStoreForTest().activeTab).toBe("analysis");
+    expect(useAnalysisStore.getState().task).toContain("sales");
   });
 });

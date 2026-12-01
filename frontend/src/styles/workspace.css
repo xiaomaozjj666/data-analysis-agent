@@ -305,6 +305,8 @@
 
 /* ---------- 字段质量概览 ---------- */
 .dataset-overview { margin-top: 28px; border-top: 1px solid var(--border-default); }
+.dataset-overview.is-embedded { margin-top: 16px; border-top: 0; }
+.dataset-overview.is-embedded .quality-table-wrap { max-height: 560px; }
 .overview-title { padding: 20px 0 14px; }
 .overview-title h2, .section-title h2 { margin: 6px 0 0; font-size: var(--text-lg); font-weight: 700; letter-spacing: -0.005em; }
 /* 完整度摘要 + 紧凑质量表 */

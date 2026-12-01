@@ -1217,7 +1217,7 @@ function App() {
     [session, running, completed, plan, startAnalysis],
   );
 
-  const [dataViewMode, setDataViewMode] = useState<"preview" | "sql">("preview");
+  const [dataViewMode, setDataViewMode] = useState<"preview" | "profile" | "sql">("preview");
 
   const handleAskColumn = useCallback(
     (columnName: string) => {
@@ -1733,12 +1733,15 @@ function App() {
             </section>
 
             <section className="metrics-band">
-              {/* 可点击指标：记录数 / 字段数 → 跳转数据 Tab；
+              {/* 可点击指标：记录数 → 数据预览；字段数 → 字段画像；
                   分析产物 → 跳转产物 Tab。缺失率保持静态展示。 */}
               <button
                 type="button"
                 className="metric metric-clickable"
-                onClick={() => setActiveTab("data")}
+                onClick={() => {
+                  setActiveTab("data");
+                  setDataViewMode("preview");
+                }}
                 title={t("shell.viewData")}
               >
                 <span>{t("shell.rows")}</span>
@@ -1750,8 +1753,11 @@ function App() {
               <button
                 type="button"
                 className="metric metric-clickable"
-                onClick={() => setActiveTab("data")}
-                title={t("shell.viewData")}
+                onClick={() => {
+                  setActiveTab("data");
+                  setDataViewMode("profile");
+                }}
+                title={t("profiler.viewProfile")}
               >
                 <span>{t("shell.columns")}</span>
                 <strong>
@@ -1955,9 +1961,19 @@ function App() {
                 <div className="section-title">
                   <div>
                     <span className="section-kicker">
-                      {dataViewMode === "sql" ? t("sql.kicker") : t("shell.dataPreview")}
+                      {dataViewMode === "sql"
+                        ? t("sql.kicker")
+                        : dataViewMode === "profile"
+                          ? t("profiler.kicker")
+                          : t("shell.dataPreview")}
                     </span>
-                    <h2>{dataViewMode === "sql" ? t("sql.title") : t("shell.rawRecords")}</h2>
+                    <h2>
+                      {dataViewMode === "sql"
+                        ? t("sql.title")
+                        : dataViewMode === "profile"
+                          ? t("profiler.title")
+                          : t("shell.rawRecords")}
+                    </h2>
                   </div>
                   <div className="data-mode-switch" role="tablist" aria-label={t("tabs.data")}>
                     <button
@@ -1968,6 +1984,15 @@ function App() {
                       onClick={() => setDataViewMode("preview")}
                     >
                       {t("sql.modePreview")}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={dataViewMode === "profile"}
+                      className={dataViewMode === "profile" ? "is-active" : ""}
+                      onClick={() => setDataViewMode("profile")}
+                    >
+                      {t("sql.modeProfile")}
                     </button>
                     <button
                       type="button"
@@ -1987,6 +2012,12 @@ function App() {
                       sessionId={session.id}
                       columnInfo={columnInfo}
                       onAskAiWithSql={handleAskAiWithSql}
+                    />
+                  ) : dataViewMode === "profile" ? (
+                    <DatasetOverview
+                      profile={profile}
+                      onAskColumn={handleAskColumn}
+                      hideHeader
                     />
                   ) : (
                     <DataTable rows={session.preview} columnInfo={columnInfo} />

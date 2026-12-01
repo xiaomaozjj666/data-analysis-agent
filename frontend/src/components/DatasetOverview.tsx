@@ -7,6 +7,7 @@ import type { DatasetProfile, ColumnInfo, ColumnTopValue } from "../types";
 interface DatasetOverviewProps {
   profile?: DatasetProfile | null;
   onAskColumn?: (columnName: string) => void;
+  hideHeader?: boolean;
 }
 
 // 仅读取后端实际提供的可选统计字段（兼容旧会话或缺省字段）：
@@ -123,7 +124,11 @@ const MiniTopBars = React.memo(function MiniTopBars({ items }: MiniTopBarsProps)
   );
 });
 
-const DatasetOverview = React.memo(function DatasetOverview({ profile, onAskColumn }: DatasetOverviewProps) {
+const DatasetOverview = React.memo(function DatasetOverview({
+  profile,
+  onAskColumn,
+  hideHeader = false,
+}: DatasetOverviewProps) {
   const { t } = useI18n();
   const columns = profile?.column_info ?? [];
   const rowTotal = profile?.row_count ?? profile?.rows ?? 0;
@@ -139,11 +144,13 @@ const DatasetOverview = React.memo(function DatasetOverview({ profile, onAskColu
   const scorePct = Math.round(completeness * 100);
 
   return (
-    <section className="dataset-overview">
-      <div className="overview-title">
-        <span className="section-kicker">{t("profiler.kicker")}</span>
-        <h2>{t("profiler.title")}</h2>
-      </div>
+    <section className={hideHeader ? "dataset-overview is-embedded" : "dataset-overview"}>
+      {!hideHeader && (
+        <div className="overview-title">
+          <span className="section-kicker">{t("profiler.kicker")}</span>
+          <h2>{t("profiler.title")}</h2>
+        </div>
+      )}
 
       <div className="quality-summary">
         <div className="quality-summary-head">

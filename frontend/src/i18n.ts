@@ -171,8 +171,10 @@ export const ZH = {
   "profiler.askColumnPrompt": "深入分析字段「{column}」的分布特征、异常值与关键影响因素，并生成可视化图表。",
   "profiler.histAria": "{column} 分布直方图",
   "profiler.tableTooltipCompleteness": "完整度 {pct}% · 唯一值 {unique}",
+  "profiler.viewProfile": "查看字段画像与分布",
   // ---- 只读 SQL 探索器 ----
   "sql.modePreview": "原始记录 (前 100 行)",
+  "sql.modeProfile": "字段画像",
   "sql.modeExplorer": "SQL 探索器",
   "sql.kicker": "即时只读 SQL",
   "sql.title": "SQL 探索器",
@@ -387,8 +389,10 @@ export const EN: Record<MessageKey, string> = {
   "profiler.askColumnPrompt": "Analyze the distribution, outliers, and key drivers of column \"{column}\", and generate a visualization.",
   "profiler.histAria": "Histogram for {column}",
   "profiler.tableTooltipCompleteness": "Completeness {pct}% · {unique} unique",
+  "profiler.viewProfile": "View column profile & distributions",
   // ---- Read-only SQL explorer ----
   "sql.modePreview": "Raw records (first 100)",
+  "sql.modeProfile": "Column Profile",
   "sql.modeExplorer": "SQL explorer",
   "sql.kicker": "Instant read-only SQL",
   "sql.title": "SQL explorer",

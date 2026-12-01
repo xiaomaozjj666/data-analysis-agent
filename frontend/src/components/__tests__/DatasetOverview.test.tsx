@@ -194,5 +194,62 @@ describe("DatasetOverview", () => {
     expect(askButtons).toHaveLength(4);
     askButtons[0].click();
     expect(onAskColumn).toHaveBeenCalledWith("revenue");
+    expect(container.querySelector(".overview-title")).toBeTruthy();
+  });
+
+  it("hideHeader 为 true 时隐藏内部标题但保留完整度、直方图、徽标与分析此列按钮", () => {
+    const onAskColumn = vi.fn();
+    const { container } = render(
+      <DatasetOverview
+        hideHeader
+        onAskColumn={onAskColumn}
+        profile={{
+          row_count: 100,
+          column_count: 2,
+          column_info: [
+            {
+              name: "amount",
+              dtype: "float64",
+              non_null: 95,
+              unique: 80,
+              missing: 5,
+              min: 1,
+              max: 900,
+              mean: 120,
+              skew: 2.2,
+              outlier_pct: 4.0,
+              histogram: [30, 20, 15, 10, 8, 5, 4, 2, 1, 0],
+              role: "numeric",
+            },
+            {
+              name: "tier",
+              dtype: "object",
+              non_null: 100,
+              unique: 2,
+              missing: 0,
+              role: "categorical",
+              top_values: [
+                { value: "Pro", count: 70 },
+                { value: "Free", count: 30 },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(container.querySelector(".overview-title")).toBeNull();
+    expect(container.querySelector(".dataset-overview.is-embedded")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "字段质量" })).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "98");
+    expect(container.querySelector("svg.quality-mini-hist")).toBeTruthy();
+    expect(container.querySelectorAll(".quality-top-bar-fill")).toHaveLength(2);
+    expect(screen.getByText("高偏态")).toBeInTheDocument();
+    expect(screen.getByText("离群 4%")).toBeInTheDocument();
+
+    const askButtons = screen.getAllByRole("button", { name: "分析此列" });
+    expect(askButtons).toHaveLength(2);
+    askButtons[0].click();
+    expect(onAskColumn).toHaveBeenCalledWith("amount");
   });
 });
