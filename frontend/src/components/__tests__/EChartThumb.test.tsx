@@ -183,6 +183,26 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect((option.xAxis as Array<Record<string, unknown>>)[0].name).toBeUndefined();
   });
 
+  it("prevents dense 2D axis overlaps by forcing hideOverlap and overriding interval: 0 to auto", () => {
+    const option = simplifyForThumb(
+      {
+        xAxis: {
+          type: "category",
+          data: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+          axisLabel: { interval: 0, fontSize: 11 },
+        },
+        yAxis: { type: "value", axisLabel: { fontSize: 11 } },
+        series: [{ type: "bar", data: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }],
+      },
+      false,
+    );
+    const xLabel = (option.xAxis as { axisLabel: Record<string, unknown> }).axisLabel;
+    expect(xLabel.interval).toBe("auto");
+    expect(xLabel.hideOverlap).toBe(true);
+    expect(xLabel.fontSize).toBe(8);
+    expect(xLabel.margin).toBe(4);
+  });
+
   it("keeps compact visualMap for heatmap instead of falling back to a flat color", () => {
     const colors = ["#EDF3F9", "#8FB3D1", "#2C5F8D"];
     const light = simplifyForThumb(
@@ -374,16 +394,16 @@ describe("EChartThumb.simplifyForThumb", () => {
     );
     const s = (donut.series as Array<Record<string, unknown>>)[0];
     expect(s.center).toEqual(["50%", "50%"]);
-    expect(s.radius).toEqual(["36%", "68%"]);
-    expect(s.label).toEqual(expect.objectContaining({ fontSize: 8, lineHeight: 10 }));
-    expect(s.labelLine).toEqual({ length: 5, length2: 6 });
+    expect(s.radius).toEqual(["42%", "78%"]);
+    expect(s.label).toEqual({ show: false });
+    expect(s.labelLine).toEqual({ show: false });
     expect(donut.grid).toBeUndefined();
 
     const solidPie = simplifyForThumb(
       { series: [{ type: "pie", radius: "50%", center: ["35%", "60%"], data: [{ name: "A", value: 1 }] }] },
       false,
     );
-    expect((solidPie.series as Array<Record<string, unknown>>)[0].radius).toBe("68%");
+    expect((solidPie.series as Array<Record<string, unknown>>)[0].radius).toBe("76%");
 
     // 多饼图子图：保留原有子图坐标与半径，避免叠在一起
     const multiPie = simplifyForThumb(
@@ -418,9 +438,9 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(single.radar).toEqual(
       expect.objectContaining({
         center: ["50%", "52%"],
-        radius: "62%",
+        radius: "54%",
         nameGap: 3,
-        axisName: expect.objectContaining({ fontSize: 8, color: "#9aa0a6" }),
+        axisName: expect.objectContaining({ fontSize: 7, color: "#9aa0a6" }),
       }),
     );
     expect(single.grid).toBeUndefined();

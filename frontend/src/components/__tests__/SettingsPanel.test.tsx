@@ -152,6 +152,9 @@ describe("SettingsPanel", () => {
     fireEvent(dialog, new Event("cancel", { bubbles: true, cancelable: true }));
     expect(store.state.setKeyOpen).toHaveBeenCalledWith(false);
     store.state.setKeyOpen.mockClear();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(store.state.setKeyOpen).toHaveBeenCalledWith(false);
+    store.state.setKeyOpen.mockClear();
     fireEvent.click(dialog);
     expect(store.state.setKeyOpen).toHaveBeenCalledWith(false);
   });

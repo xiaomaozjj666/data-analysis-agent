@@ -239,7 +239,7 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect(heatmaps[0].colorscale).not.toEqual(scales.light);
   });
 
-  it("普通热力图（没有 meta.density_view）保持现有行为", () => {
+  it("普通小热力图（<25 格，没有 meta.density_view）保留色标并去标注与压缩边距", () => {
     const correlation = {
       data: [
         {
@@ -257,15 +257,57 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     };
     const { data, layout } = simplifyPlotlyForThumb(correlation, false);
     const trace = data[0] as Record<string, unknown>;
-    // 密度精简不生效：色标、颜色映射与标注全部原样保留
+    // 小热力图（4 格 < 25）保留色标；所有缩略图统一去除 layout.annotations 防文字重叠
     expect(trace.showscale).toBe(true);
     expect(trace.colorbar).toEqual({ thickness: 13, ticktext: ["-1", "1"] });
     expect(trace.colorscale).toEqual([[0, "#2166AC"], [1, "#B2182B"]]);
-    expect(layout.annotations).toHaveLength(1);
-    // 通用精简不变：只去轴名与标题，刻度文字照旧
+    expect(layout.annotations).toBeUndefined();
+    // 通用精简：只去轴名与标题，刻度文字照旧
     expect((layout.xaxis as Record<string, unknown>).title).toBeUndefined();
     expect((layout.xaxis as Record<string, unknown>).showticklabels).toBeUndefined();
-    expect(layout.margin).toEqual({ l: 38, r: 6, t: 6, b: 22 });
+    expect(layout.margin).toEqual({ l: 36, r: 8, t: 14, b: 22 });
+  });
+
+  it("密集热力图（>=25 格）与瀑布图在缩略图中剥离拥挤文本与色标", () => {
+    const denseZ = Array.from({ length: 6 }, () => Array.from({ length: 6 }, (_, i) => i * 10));
+    const denseHeatmap = {
+      data: [
+        {
+          type: "heatmap",
+          z: denseZ,
+          text: denseZ.map((r) => r.map((v) => `${v}%`)),
+          texttemplate: "%{text}",
+          colorbar: { thickness: 12 },
+        },
+      ],
+      layout: { annotations: [{ text: "峰值" }] },
+    };
+    const hmRes = simplifyPlotlyForThumb(denseHeatmap, false);
+    const hmTrace = hmRes.data[0] as Record<string, unknown>;
+    expect(hmTrace.text).toBeUndefined();
+    expect(hmTrace.texttemplate).toBeUndefined();
+    expect(hmTrace.showscale).toBe(false);
+    expect(hmTrace.colorbar).toBeUndefined();
+    expect(hmRes.layout.annotations).toBeUndefined();
+
+    const waterfall = {
+      data: [
+        {
+          type: "waterfall",
+          x: ["GMV", "折扣", "毛利"],
+          y: [100, -20, 80],
+          text: ["+100万", "-20万", "80万"],
+          texttemplate: "%{text}",
+        },
+      ],
+      layout: { annotations: [{ text: "毛利率 80%" }] },
+    };
+    const wfRes = simplifyPlotlyForThumb(waterfall, false);
+    const wfTrace = wfRes.data[0] as Record<string, unknown>;
+    expect(wfTrace.text).toBeUndefined();
+    expect(wfTrace.texttemplate).toBeUndefined();
+    expect(wfRes.layout.annotations).toBeUndefined();
+    expect(wfRes.layout.margin).toEqual({ l: 36, r: 8, t: 14, b: 22 });
   });
 
   it("3D scene 缩略图使用紧凑边距、铺满 domain 并隐藏 surface/scatter3d colorbar", () => {
@@ -304,6 +346,7 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     for (const axisKey of ["xaxis", "yaxis", "zaxis"]) {
       const axis = lightScene[axisKey] as Record<string, unknown>;
       expect(axis.title).toBeUndefined();
+      expect(axis.showticklabels).toBe(false);
       expect(axis.backgroundcolor).toBe("#fbfaf5");
       expect((axis.tickfont as { size: number }).size).toBe(7);
     }
@@ -323,13 +366,13 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
   });
 
   it("密度元数据缺失或损坏时不抛错：能认出的仍精简，认不出的退回通用行为", () => {
-    // meta.density_view 不是对象 → 当作普通图（标注保留、色标不动）
+    // meta.density_view 不是对象 → 当作普通图（色标不动，缩略图 annotations 仍剥离）
     const stringMeta = {
       data: [{ type: "heatmap", z: [[1]], showscale: true, colorbar: { thickness: 13 } }],
       layout: { meta: { density_view: "154×80" }, annotations: [{ text: "最密 812 条" }] },
     };
     const fallback = simplifyPlotlyForThumb(stringMeta, false);
-    expect(fallback.layout.annotations).toHaveLength(1);
+    expect(fallback.layout.annotations).toBeUndefined();
     expect((fallback.data[0] as Record<string, unknown>).showscale).toBe(true);
 
     // density_view 在但色标损坏：仍按密度图精简，只是不换色标（不写坏数据）

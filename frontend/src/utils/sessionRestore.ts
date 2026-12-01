@@ -18,24 +18,104 @@ export interface SessionRestoreSetters {
   setCompleted: (value: CompletedStep[]) => void;
 }
 
+// 将异构计划步骤（旧版/showcase 字符串数组或字段缺省对象）归一化为标准 PlanStep[]。
+export function normalizePlanSteps(raw: unknown): PlanStep[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PlanStep[] = [];
+  for (const item of raw) {
+    const idx = out.length + 1;
+    if (typeof item === "string") {
+      const title = item.trim();
+      if (!title) continue;
+      out.push({
+        id: `step_${idx}`,
+        title,
+        instruction: "",
+        success_criteria: "",
+      });
+      continue;
+    }
+    if (item && typeof item === "object") {
+      const rec = item as Record<string, unknown>;
+      const readStr = (key: string) =>
+        typeof rec[key] === "string" ? (rec[key] as string).trim() : "";
+      const id = readStr("id") || `step_${idx}`;
+      const title =
+        readStr("title") ||
+        readStr("name") ||
+        readStr("description") ||
+        readStr("id") ||
+        `步骤 ${idx}`;
+      out.push({
+        id,
+        title,
+        instruction: readStr("instruction"),
+        success_criteria: readStr("success_criteria"),
+      });
+    }
+  }
+  return out;
+}
+
+// 将异构已完成步骤（字符串数组或标准 CompletedStep 对象）归一化为标准 CompletedStep[]。
+export function normalizeCompletedSteps(raw: unknown): CompletedStep[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CompletedStep[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const text = item.trim();
+      if (!text) continue;
+      out.push({
+        id: text,
+        title: text,
+        status: "completed",
+      });
+      continue;
+    }
+    if (item && typeof item === "object") {
+      const rec = item as Record<string, unknown>;
+      const readStr = (key: string) =>
+        typeof rec[key] === "string" ? (rec[key] as string).trim() : "";
+      const id = readStr("id") || readStr("title") || readStr("name") || `step_${out.length + 1}`;
+      const title = readStr("title") || readStr("name") || readStr("description") || id;
+      const rawStatus = rec.status;
+      const status: CompletedStep["status"] =
+        rawStatus === "running" ||
+        rawStatus === "completed" ||
+        rawStatus === "failed" ||
+        rawStatus === "skipped"
+          ? rawStatus
+          : "completed";
+      const normalized: CompletedStep = { id, title, status };
+      if (typeof rec.summary === "string") {
+        normalized.summary = rec.summary;
+      }
+      out.push(normalized);
+    }
+  }
+  return out;
+}
+
 // 从 session.last_result（或最后一条 assistant 消息）恢复分析结果。
 // 返回是否恢复出了结果——调用方据此决定后续提示。
 export function restoreCompletedAnalysis(latest: Session, setters: SessionRestoreSetters): boolean {
   const { setResult, setPlan, setCompleted } = setters;
   const savedResult = latest.last_result;
   if (savedResult) {
+    const normalizedPlan = normalizePlanSteps(savedResult.plan);
+    const normalizedCompleted = normalizeCompletedSteps(savedResult.completed_steps);
     // 前端 UI 不消费 trace 字段，恢复时丢弃以减小内存占用；
     // 后端持久化时 trace 也已截断到最近 20 条，这里不再透传。
     setResult({
       response: savedResult.response,
       artifacts: savedResult.artifacts || latest.artifacts || [],
       dataset_profile: savedResult.dataset_profile || latest.profile,
-      plan: savedResult.plan || [],
-      completed_steps: savedResult.completed_steps || [],
+      plan: normalizedPlan,
+      completed_steps: normalizedCompleted,
       suggested_followups: savedResult.suggested_followups,
     });
-    setPlan(savedResult.plan || []);
-    setCompleted(savedResult.completed_steps || []);
+    setPlan(normalizedPlan);
+    setCompleted(normalizedCompleted);
     return true;
   }
   const assistantMessage = [...(latest.chat || [])]
@@ -74,8 +154,10 @@ export function restoreKernel(
 ): boolean {
   const kernel = latest?.kernel;
   if (!kernel) return false;
-  if (kernel.plan?.length) setters.setPlan(kernel.plan);
-  if (kernel.completed_steps?.length) setters.setCompleted(kernel.completed_steps);
+  const normalizedPlan = normalizePlanSteps(kernel.plan);
+  const normalizedCompleted = normalizeCompletedSteps(kernel.completed_steps);
+  if (normalizedPlan.length) setters.setPlan(normalizedPlan);
+  if (normalizedCompleted.length) setters.setCompleted(normalizedCompleted);
   if (kernel.plan_source) setters.setPlanSource(kernel.plan_source);
   if (kernel.tool_trace?.length) setters.setToolTrace(kernel.tool_trace);
   if (kernel.current_node) {

@@ -1410,5 +1410,14 @@ describe("App 行为", () => {
     fireEvent.click(await screen.findByRole("button", { name: "ask-col-sales" }));
     expect(useAppStoreForTest().activeTab).toBe("analysis");
     expect(useAnalysisStore.getState().task).toContain("sales");
+
+    // 切到字段画像后再切换历史会话，应自动重置回默认的「原始记录」子视图
+    fireEvent.click(fieldsMetric);
+    expect(await screen.findByTestId("dataset-overview")).toBeInTheDocument();
+    await act(async () => {
+      useSessionStore.setState({ session: sessionPayload({ id: "s1" }) });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "open-s2" }));
+    expect(await screen.findByTestId("data-table")).toBeInTheDocument();
   });
 });

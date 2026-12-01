@@ -86,4 +86,30 @@ describe("useTheme", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(window.localStorage.getItem(THEME_KEY)).toBe("light");
   });
+
+  it("切换主题时在单帧内添加并移除 theme-switching 类，首次挂载不触发", () => {
+    mockMatchMedia(false);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    }));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+    const { result } = renderHook(() => useTheme());
+    expect(document.documentElement.classList.contains("theme-switching")).toBe(false);
+    expect(frames).toHaveLength(0);
+
+    act(() => {
+      result.current.toggle();
+    });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.classList.contains("theme-switching")).toBe(true);
+    expect(frames).toHaveLength(1);
+
+    act(() => {
+      frames[0](16);
+    });
+    expect(document.documentElement.classList.contains("theme-switching")).toBe(false);
+  });
 });

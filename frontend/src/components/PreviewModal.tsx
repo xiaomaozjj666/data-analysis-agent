@@ -191,7 +191,7 @@ function PreviewModal({ preview, theme, setTheme, onDownload, onAskAboutChart }:
             </button>
             {/* 图表对比（#22）：仅当存在其他可视化产物时可点击，并排展示两张图 */}
             {session?.artifacts?.filter(a => a.kind === "visualization" && a.name !== previewItem?.name).length ? (
-              <button type="button" title="对比其他图表" onClick={() => setCompareMode(v => !v)}>
+              <button type="button" className="preview-compare-btn" title="对比其他图表" onClick={() => setCompareMode(v => !v)}>
                 <Columns2 size={15} />
                 对比
               </button>

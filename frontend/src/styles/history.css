@@ -94,14 +94,20 @@
   align-items: center;
   gap: 2px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-out);
   z-index: 1;
 }
 .history-list li:hover .history-actions,
-.history-list li:focus-within .history-actions,
-.history-list li.is-active .history-actions { opacity: 1; }
+.history-list li:focus-within .history-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
 @media (hover: none) {
-  .history-actions { opacity: 1; }
+  .history-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .history-action-btn {
   display: inline-flex;
@@ -132,8 +138,14 @@
   color: var(--danger-fg);
   border-color: var(--danger-fg);
 }
-/* 给带操作按钮组的列表项右侧留出空间，避免按钮盖住计数徽章 */
+/* 触屏或无 hover 设备始终预留操作区；桌面指针设备静止时不浪费右侧空间，
+   仅在 hover / focus-within 时展开预留，让静止态会话标题完整可读。 */
 .history-list li:has(.history-actions) > button { padding-right: 76px; }
+@media (hover: hover) {
+  .history-list li:has(.history-actions) > button { padding-right: 10px; }
+  .history-list li:has(.history-actions):hover > button,
+  .history-list li:has(.history-actions):focus-within > button { padding-right: 76px; }
+}
 
 /* 内联删除确认条：替换原列表项内容，红色警示底 + 确认/取消按钮 */
 .history-list li.is-confirming { padding: 0 4px; }
@@ -274,7 +286,8 @@
 .history-list li > button > svg:first-child { color: var(--accent-fg); flex: 0 0 auto; }
 .history-list li > button > span { min-width: 0; flex: 1; }
 .history-list li strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 600; color: var(--fg-default); }
-.history-list li small { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin-top: 3px; color: var(--fg-muted); font-size: 10px; }
+.history-list li small { display: flex; align-items: center; flex-wrap: nowrap; gap: 3px; margin-top: 2px; min-width: 0; overflow: hidden; color: var(--fg-muted); font-size: 10px; white-space: nowrap; }
+.history-list li small .history-time { overflow: hidden; text-overflow: ellipsis; }
 
 /* 状态圆点：颜色按语义区分，运行中带脉冲 */
 .history-status-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }

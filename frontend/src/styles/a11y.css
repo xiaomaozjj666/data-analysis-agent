@@ -55,10 +55,12 @@
   outline-offset: -4px;
 }
 
-/* 命令面板 / 帮助面板容器在焦点进入时也给出可见焦点环
-   （帮助面板会把初始焦点放在对话框容器上，让读屏先播报标题）。 */
-.command-palette:focus,
-.help-panel:focus,
+/* 命令面板 / 帮助面板容器仅在键盘导航（:focus-visible）时显示焦点环，
+   避免程序化聚焦打开弹层时出现突兀外框。 */
+.command-palette:focus:not(:focus-visible),
+.help-panel:focus:not(:focus-visible) {
+  outline: none;
+}
 .command-palette:focus-visible,
 .help-panel:focus-visible {
   outline: 2px solid var(--accent-fg);

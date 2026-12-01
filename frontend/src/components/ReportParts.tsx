@@ -220,6 +220,11 @@ function markdownComponents(
       }
       return <img src={src} alt={alt} />;
     },
+    table: ({ children, node: _node, ...props }) => (
+      <div className="report-table-wrap">
+        <table {...props}>{children}</table>
+      </div>
+    ),
     code: CodeComponent,
     pre: ({ children }) => {
       const childList = React.Children.toArray(children);

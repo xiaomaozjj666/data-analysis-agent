@@ -1,9 +1,10 @@
 /* ---------- 图表预览模态 ---------- */
 .preview-backdrop { position: fixed; inset: 0; z-index: 210; display: grid; place-items: center; padding: 32px; background: rgba(26, 35, 50, 0.55); backdrop-filter: blur(6px); animation: fade-in var(--duration) var(--ease-out); }
-.preview-panel { width: min(1200px, 96vw); height: min(840px, 92vh); display: grid; grid-template-rows: 72px auto minmax(0, 1fr); overflow: hidden; background: var(--canvas-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); animation: modal-in 0.22s var(--ease-out); }
-.preview-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 22px; background: var(--canvas-default); border-bottom: 1px solid var(--border-muted); }
+.preview-panel { width: min(1200px, 96vw); height: min(840px, 92vh); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 72px auto minmax(0, 1fr); overflow: hidden; background: var(--canvas-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); animation: modal-in 0.22s var(--ease-out); }
+.preview-panel > header { min-width: 0; max-width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 22px; background: var(--canvas-default); border-bottom: 1px solid var(--border-muted); }
+.preview-panel > header > div:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; }
 .preview-panel h2 { max-width: 68vw; margin: 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); font-weight: 700; }
-.preview-actions { display: flex; align-items: center; gap: 8px; }
+.preview-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
 .preview-actions > button.preview-ask-btn {
   border-color: var(--accent-fg);
   background: var(--accent-subtle);
@@ -356,7 +357,7 @@
 }
 .help-panel {
   width: min(560px, 92vw);
-  max-height: 80vh;
+  max-height: min(88vh, 760px);
   overflow-y: auto;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -368,12 +369,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 22px;
+  padding: 16px 20px;
   border-bottom: 1px solid var(--border-muted);
 }
 .help-panel-header h2 { margin: 0; font-size: var(--text-lg); font-weight: 700; }
-.help-panel-body { padding: 18px 22px; }
-.help-section { margin-bottom: 18px; }
+.help-panel-body { padding: 14px 20px 18px; }
+.help-section { margin-bottom: 14px; }
 .help-section:last-child { margin-bottom: 0; }
 .help-section-title {
   margin: 0 0 8px;

@@ -24,6 +24,8 @@ export default function SchedulePanel({ onClose }: SchedulePanelProps) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -43,13 +45,13 @@ export default function SchedulePanel({ onClose }: SchedulePanelProps) {
   }, [load]);
 
   useEffect(() => {
-    closeRef.current?.focus();
+    closeRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   const toggleTask = async (task: AutomationTask) => {
     if (busy) return;
@@ -144,6 +146,7 @@ export default function SchedulePanel({ onClose }: SchedulePanelProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="schedule-panel-title"
+        onClick={(event) => event.stopPropagation()}
       >
         <header className="schedule-panel-head">
           <div>

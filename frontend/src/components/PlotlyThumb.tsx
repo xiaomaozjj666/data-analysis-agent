@@ -182,22 +182,50 @@ const PLOTLY_3D_TRACE_TYPES = new Set([
   "isosurface",
 ]);
 
-function strip3dColorbars(data: unknown[]): unknown[] {
+function countHeatmapCells(z: unknown): number {
+  if (!Array.isArray(z)) return 0;
+  if (z.length > 0 && Array.isArray(z[0])) {
+    let total = 0;
+    for (const row of z) {
+      if (Array.isArray(row)) total += row.length;
+    }
+    return total;
+  }
+  return z.length;
+}
+
+function simplifyNonDensityTraces(data: unknown[], is3d: boolean): unknown[] {
   if (!Array.isArray(data)) return data;
   return data.map((trace) => {
     const record = asRecord(trace);
-    if (!record || typeof record.type !== "string" || !PLOTLY_3D_TRACE_TYPES.has(record.type)) {
+    if (!record || typeof record.type !== "string") {
       return trace;
     }
-    const copy: Record<string, unknown> = { ...record, showscale: false };
-    delete copy.colorbar;
-    const marker = asRecord(copy.marker);
-    if (marker) {
-      const nextMarker: Record<string, unknown> = { ...marker, showscale: false };
-      delete nextMarker.colorbar;
-      copy.marker = nextMarker;
+    if (is3d && PLOTLY_3D_TRACE_TYPES.has(record.type)) {
+      const copy: Record<string, unknown> = { ...record, showscale: false };
+      delete copy.colorbar;
+      const marker = asRecord(copy.marker);
+      if (marker) {
+        const nextMarker: Record<string, unknown> = { ...marker, showscale: false };
+        delete nextMarker.colorbar;
+        copy.marker = nextMarker;
+      }
+      return copy;
     }
-    return copy;
+    if (record.type === "heatmap" && countHeatmapCells(record.z) >= 25) {
+      const copy: Record<string, unknown> = { ...record, showscale: false };
+      delete copy.texttemplate;
+      delete copy.text;
+      delete copy.colorbar;
+      return copy;
+    }
+    if (record.type === "waterfall") {
+      const copy: Record<string, unknown> = { ...record };
+      delete copy.text;
+      delete copy.texttemplate;
+      return copy;
+    }
+    return trace;
   });
 }
 
@@ -242,10 +270,10 @@ export function simplifyPlotlyForThumb(
       return typeof t === "string" && PLOTLY_3D_TRACE_TYPES.has(t);
     });
   const is3d = hasScene || has3dTrace;
+  // 缩略图统一去掉 layout.annotations（避免峰值/UCL 等标注在 209×131 卡片内重叠或裁切；完整预览保留全部标注）
+  delete layout.annotations;
   if (density) {
-    // 分面面板标题、"最密 N 条"峰值标注与均值参考线（annotations），峰值框 /
-    // 趋势线 / 均值线（shapes）在缩略图里都是压在格子上的文字与线框。
-    delete layout.annotations;
+    // 密度图同时去掉峰值框 / 趋势线 / 均值线（shapes）
     delete layout.shapes;
     // 轴刻度与轴名全部隐掉，留着边距只是浪费 131px 的绘图区
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
@@ -253,7 +281,7 @@ export function simplifyPlotlyForThumb(
     // 3D 场景自带视角空间，去掉 2D 边距让 WebGL 场景铺满 211×132 缩略卡
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
   } else {
-    layout.margin = { l: 38, r: 6, t: 6, b: 22 };
+    layout.margin = { l: 36, r: 8, t: 14, b: 22 };
   }
   layout.paper_bgcolor = theme.paper;
   layout.plot_bgcolor = theme.paper;
@@ -289,7 +317,7 @@ export function simplifyPlotlyForThumb(
       layout[key] = density ? densityAxis(copy, theme.font) : copy;
     }
   }
-  // 3D 场景：铺满 domain、背景与轴墙同步主题色，并把 scene.<axis> 的轴名/刻度字号缩到 7px
+  // 3D 场景：铺满 domain、背景与轴墙同步主题色，隐藏刻度文字避免底边裁切
   const scene = asRecord(layout.scene);
   if (scene) {
     const sceneCopy: Record<string, unknown> = { ...scene };
@@ -299,6 +327,7 @@ export function simplifyPlotlyForThumb(
       const axis = asRecord(sceneCopy[key]);
       const copy: Record<string, unknown> = axis ? { ...axis } : {};
       delete copy.title;
+      copy.showticklabels = false;
       copy.backgroundcolor = theme.paper;
       copy.gridcolor = theme.grid;
       copy.zerolinecolor = theme.zeroLine;
@@ -313,13 +342,13 @@ export function simplifyPlotlyForThumb(
     layout.scene = sceneCopy;
   }
   // 密度图要重建 trace（去色标 + 换档位色标），普通图暗色下提亮近黑系列色；
-  // 3D 图同时关掉 per-trace colorbar，避免色标挤占 211×132 缩略图右侧。
+  // 非密度图同时清理 3D colorbar、密集热力图单元格文字/色标以及瀑布图顶部文字标签。
   let data: unknown[];
   if (density) {
     data = densityTraces(rawData, densityColorscale);
   } else {
     const themed = isDark ? adaptTracesForDark(rawData) : rawData;
-    data = is3d ? strip3dColorbars(themed) : themed;
+    data = simplifyNonDensityTraces(themed, is3d);
   }
   return { data, layout };
 }

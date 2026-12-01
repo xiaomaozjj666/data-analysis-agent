@@ -201,4 +201,15 @@ describe("PlanPanel", () => {
     expect(bars[0].style.width).toBe("50%");
     expect(bars[1].style.width).toBe("100%");
   });
+
+  it("防御性兼容字符串数组 plan 与 completed（完整显示中文步骤标题与已完成标记）", () => {
+    const { container } = renderPanel({
+      plan: ["订阅明细与 Cohort 口径校验", "NRR 与流失预警行动方案"],
+      completed: ["订阅明细与 Cohort 口径校验", "NRR 与流失预警行动方案"],
+    });
+    expect(screen.getByText("订阅明细与 Cohort 口径校验")).toBeInTheDocument();
+    expect(screen.getByText("NRR 与流失预警行动方案")).toBeInTheDocument();
+    expect(container.querySelectorAll(".plan-list li.done")).toHaveLength(2);
+    expect(screen.getByLabelText("已完成 2/2")).toBeInTheDocument();
+  });
 });

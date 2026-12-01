@@ -304,7 +304,7 @@
 .metrics-editor-actions span { color: var(--fg-muted); font-size: var(--text-xs); }
 
 /* ---------- 字段质量概览 ---------- */
-.dataset-overview { margin-top: 28px; border-top: 1px solid var(--border-default); }
+.dataset-overview { margin-top: 28px; min-width: 0; max-width: 100%; border-top: 1px solid var(--border-default); }
 .dataset-overview.is-embedded { margin-top: 16px; border-top: 0; }
 .dataset-overview.is-embedded .quality-table-wrap { max-height: 560px; }
 .overview-title { padding: 20px 0 14px; }
@@ -323,7 +323,7 @@
 .quality-summary-bar { height: 6px; border-radius: var(--radius-full); background: var(--canvas-inset); overflow: hidden; }
 .quality-summary-bar-fill { height: 100%; border-radius: var(--radius-full); background: var(--accent-fg); transition: width var(--duration-slow) var(--ease-out); }
 
-.quality-table-wrap { border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--canvas-default); overflow: auto; max-height: 360px; }
+.quality-table-wrap { width: 100%; max-width: 100%; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--canvas-default); overflow: auto; -webkit-overflow-scrolling: touch; max-height: 360px; }
 .quality-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 /* 覆盖 data-table.css 中全局 th/td 的 max-width / height / 竖向边框 */
 .quality-table th, .quality-table td { max-width: none; height: auto; border-right: 0; }

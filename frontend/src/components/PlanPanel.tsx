@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -16,6 +16,7 @@ import {
 import { ToolTraceItem } from "./ToolTraceItem";
 import { useI18n, type MessageKey } from "../i18n";
 import { formatDuration } from "../utils/format";
+import { normalizeCompletedSteps, normalizePlanSteps } from "../utils/sessionRestore";
 import type { CompletedStep, PlanStep, StepProgress, ToolTraceItem as ToolTraceItemType } from "../types";
 
 const PHASE_LABEL_KEYS: { node: string; key: MessageKey }[] = [
@@ -70,11 +71,28 @@ const PlanPanel = React.memo(function PlanPanel({
   onRerunFromStep,
 }: PlanPanelProps) {
   const { t } = useI18n();
-  const completedIds = new Set((completed || []).map((item) => item.id));
-  const doneCount = plan.filter((item) => completedIds.has(item.id)).length;
+  const normalizedPlan = useMemo(() => normalizePlanSteps(plan), [plan]);
+  const normalizedCompleted = useMemo(() => normalizeCompletedSteps(completed), [completed]);
+  const completedKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const item of normalizedCompleted) {
+      if (item.id) keys.add(item.id);
+      if (item.title) keys.add(item.title);
+    }
+    if (Array.isArray(completed)) {
+      for (const raw of completed as unknown[]) {
+        if (typeof raw === "string" && raw.trim()) keys.add(raw.trim());
+      }
+    }
+    return keys;
+  }, [normalizedCompleted, completed]);
+  const isStepDone = (step: PlanStep) =>
+    (Boolean(step.id) && completedKeys.has(step.id)) ||
+    (Boolean(step.title) && completedKeys.has(step.title));
+  const doneCount = normalizedPlan.filter(isStepDone).length;
   const hasTiming = elapsedSeconds != null && elapsedSeconds >= 0;
-  const elapsedLabel = running ? "已耗时" : plan.length ? "总耗时" : "";
-  const isCompleted = !running && plan.length > 0;
+  const elapsedLabel = running ? "已耗时" : normalizedPlan.length ? "总耗时" : "";
+  const isCompleted = !running && normalizedPlan.length > 0;
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [phasesExpanded, setPhasesExpanded] = useState(true);
   const allTools = toolTrace || [];
@@ -114,13 +132,13 @@ const PlanPanel = React.memo(function PlanPanel({
   useEffect(() => {
     if (awaitingApproval) {
       // 深拷贝 plan，避免直接 mutate store 中的引用
-      setEditedPlan(plan.map((step) => ({ ...step })));
+      setEditedPlan(normalizedPlan.map((step) => ({ ...step })));
       setEditMode(true);
     } else {
       setEditMode(false);
       setEditedPlan([]);
     }
-  }, [awaitingApproval, plan]);
+  }, [awaitingApproval, normalizedPlan]);
 
   useEffect(() => {
     if (!editMode) return;
@@ -172,10 +190,10 @@ const PlanPanel = React.memo(function PlanPanel({
   // 还原为原始计划：丢弃全部编辑（改动/删除/排序），重新深拷贝 store
   // 中的原始 plan。改乱了不用逐项恢复，一键回到模型生成的版本。
   const resetPlan = () => {
-    setEditedPlan(plan.map((step) => ({ ...step })));
+    setEditedPlan(normalizedPlan.map((step) => ({ ...step })));
   };
   // 是否有可还原的改动：无改动时禁用按钮，避免无意义点击
-  const planEdited = JSON.stringify(editedPlan) !== JSON.stringify(plan);
+  const planEdited = JSON.stringify(editedPlan) !== JSON.stringify(normalizedPlan);
 
   const renderApproval = () =>
     editMode ? (
@@ -240,7 +258,7 @@ const PlanPanel = React.memo(function PlanPanel({
         </p>
       )}
 
-      {planSource === "fallback" && plan.length > 0 && (
+      {planSource === "fallback" && normalizedPlan.length > 0 && (
         <p className="plan-fallback-note" role="status">
           <AlertTriangle size={12} aria-hidden="true" />
           模型未能返回结构化计划，以下为内置默认步骤（可编辑后重试以获得更贴合的方案）。
@@ -249,7 +267,7 @@ const PlanPanel = React.memo(function PlanPanel({
 
       {/* 重规划/收尾原因：计划被调整或提前结束时说明理由（例如"已用完分析预算"），
           否则用户只看到步骤变少，无从判断是失败还是主动收敛。 */}
-      {replanReason && plan.length > 0 && (
+      {replanReason && normalizedPlan.length > 0 && (
         <p className="plan-fallback-note" role="status">
           <AlertTriangle size={12} aria-hidden="true" />
           {replanReason}
@@ -282,13 +300,13 @@ const PlanPanel = React.memo(function PlanPanel({
         </div>
       )}
 
-      {plan.length > 0 && !editMode && (
-        <div className="progress-line" aria-label={`已完成 ${doneCount}/${plan.length}`}>
-          <span style={{ width: `${(doneCount / plan.length) * 100}%` }} />
+      {normalizedPlan.length > 0 && !editMode && (
+        <div className="progress-line" aria-label={`已完成 ${doneCount}/${normalizedPlan.length}`}>
+          <span style={{ width: `${(doneCount / normalizedPlan.length) * 100}%` }} />
         </div>
       )}
 
-      {!plan.length ? (
+      {!normalizedPlan.length ? (
         <div className="plan-empty">
           <Rows3 size={18} />
           <p>点「生成计划」后，步骤会在这里等你核对再执行。</p>
@@ -352,9 +370,9 @@ const PlanPanel = React.memo(function PlanPanel({
         </ol>
       ) : (
         <ol className="plan-list">
-          {plan.map((step, index) => {
-            const done = completedIds.has(step.id);
-            const active = running && !done && plan.slice(0, index).every((item) => completedIds.has(item.id));
+          {normalizedPlan.map((step, index) => {
+            const done = isStepDone(step);
+            const active = running && !done && normalizedPlan.slice(0, index).every(isStepDone);
             // 已完成步骤允许从此处重跑：截断 completed 至 index 之前的步骤
             const canRerun = !!onRerunFromStep && done && !running && !awaitingApproval;
             return (
@@ -362,7 +380,7 @@ const PlanPanel = React.memo(function PlanPanel({
                 <span className="step-mark">{done ? <Check size={13} /> : index + 1}</span>
                 <div>
                   <strong>{step.title}</strong>
-                  <p>{step.success_criteria}</p>
+                  {step.success_criteria && <p>{step.success_criteria}</p>}
                 </div>
                 {canRerun && (
                   <button

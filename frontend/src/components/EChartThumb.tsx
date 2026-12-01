@@ -355,9 +355,19 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
     if (!axis || typeof axis !== "object") return axis;
     const a: Record<string, unknown> = { ...(axis as Record<string, unknown>) };
     delete a.name;
-    // 默认值放在展开之后：迷你图固定 9px 与主题色，同时保留
-    // 原配置里的 rotate/interval 等排版设定
-    const label = { ...((a.axisLabel as Record<string, unknown> | undefined) ?? {}), fontSize: 9, color: textColor };
+    // 默认值放在展开之后：迷你图固定 8px、hideOverlap 与主题色，
+    // 并将强制全量绘制的 interval: 0 改为 "auto" 以消除密集类目 X 轴重叠。
+    const rawLabel = asRecord(a.axisLabel) ?? {};
+    const label: Record<string, unknown> = {
+      ...rawLabel,
+      fontSize: 8,
+      margin: 4,
+      hideOverlap: true,
+      color: textColor,
+    };
+    if (label.interval === 0 || label.interval === "0") {
+      label.interval = "auto";
+    }
     a.axisLabel = label;
     if (typeof a.axisLine !== "object") {
       a.axisLine = { lineStyle: { color: axisColor } };
@@ -440,7 +450,7 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
   if (Array.isArray(output.grid3D)) output.grid3D = output.grid3D.map(normalizeGrid3D);
   else if (output.grid3D && typeof output.grid3D === "object") output.grid3D = normalizeGrid3D(output.grid3D);
 
-  // 单雷达坐标系居中放大（多雷达子图保留原有坐标布局）
+  // 单雷达坐标系居中收紧（多雷达子图保留原有坐标布局），防底边顶点标签被裁切
   const normalizeRadar = (entry: unknown): unknown => {
     const record = asRecord(entry);
     if (!record) return entry;
@@ -448,9 +458,9 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
     const copy: Record<string, unknown> = {
       ...record,
       center: ["50%", "52%"],
-      radius: "62%",
+      radius: "54%",
       nameGap: 3,
-      axisName: { ...existingAxisName, fontSize: 8, color: textColor },
+      axisName: { ...existingAxisName, fontSize: 7, color: textColor },
     };
     delete copy.name;
     return copy;
@@ -510,19 +520,16 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
         s.label = { ...(asRecord(s.label) ?? {}), show: false };
       } else if (type === "pie" && pieCount === 1) {
         s.center = ["50%", "50%"];
-        if (Array.isArray(s.radius) && s.radius.length >= 2) {
-          const inner = s.radius[0];
-          const innerPct = typeof inner === "string" && inner.endsWith("%") ? parseFloat(inner) : NaN;
-          const nextInner = Number.isFinite(innerPct) && innerPct <= 55 ? inner : "36%";
-          s.radius = [nextInner, "68%"];
-        } else {
-          s.radius = "68%";
-        }
-        const label = asRecord(s.label);
-        if (!label || label.show !== false) {
-          s.label = { ...(label ?? {}), fontSize: 8, lineHeight: 10, color: textColor };
-          s.labelLine = { ...(asRecord(s.labelLine) ?? {}), length: 5, length2: 6 };
-        }
+        const hasInner =
+          Array.isArray(s.radius) &&
+          s.radius.length >= 2 &&
+          !(typeof s.radius[0] === "number"
+            ? s.radius[0] === 0
+            : typeof s.radius[0] === "string" && parseFloat(s.radius[0]) === 0);
+        s.radius = hasInner ? ["42%", "78%"] : "76%";
+        // 缩略卡内隐藏外部引线文字，避免 "西南 11.0..." 截断；悬停 tooltip 仍可读精确值
+        s.label = { show: false };
+        s.labelLine = { show: false };
         const itemStyle = asRecord(s.itemStyle);
         if (isDark && itemStyle && typeof itemStyle.borderColor === "string" && /^#fff(?:fff)?$/i.test(itemStyle.borderColor.trim())) {
           s.itemStyle = { ...itemStyle, borderColor: "#1c2433" };

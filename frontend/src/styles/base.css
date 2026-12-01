@@ -1,6 +1,12 @@
 /* ---------- 基础 ---------- */
 * { box-sizing: border-box; }
 html { background: var(--canvas-page); }
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
 body {
   margin: 0;
   min-width: 320px;

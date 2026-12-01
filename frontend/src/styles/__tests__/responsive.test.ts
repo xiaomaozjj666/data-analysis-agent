@@ -11,6 +11,10 @@ const schedulesCss = readFileSync(path.join(stylesDir, "schedules.css"), "utf8")
 const layoutCss = readFileSync(path.join(stylesDir, "layout.css"), "utf8");
 const workspaceCss = readFileSync(path.join(stylesDir, "workspace.css"), "utf8");
 const responsiveCss = readFileSync(path.join(stylesDir, "responsive.css"), "utf8");
+const reportCss = readFileSync(path.join(stylesDir, "report.css"), "utf8");
+const modalsCss = readFileSync(path.join(stylesDir, "modals.css"), "utf8");
+const a11yCss = readFileSync(path.join(stylesDir, "a11y.css"), "utf8");
+const historyCss = readFileSync(path.join(stylesDir, "history.css"), "utf8");
 
 describe("移动端响应式与布局防回归契约", () => {
   it("dataset-header 标题容器允许收缩换行，防止替换数据按钮在 390px 右侧裁切", () => {
@@ -50,5 +54,23 @@ describe("移动端响应式与布局防回归契约", () => {
   it("ECharts 缩略图容器裁切圆角并同时约束 SVG 与 WebGL canvas", () => {
     expect(artifactsCss).toMatch(/\.echart-thumb\s*\{[^}]*overflow:\s*hidden;/);
     expect(artifactsCss).toMatch(/\.echart-thumb\s+canvas\s*\{[^}]*border-radius:\s*4px;/);
+  });
+
+  it("移动端追问输入区保留文档流、预览头按钮防溢出且隐藏超窄屏对比按钮", () => {
+    expect(modalsCss).toMatch(/\.preview-panel\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(responsiveCss).not.toMatch(/\.follow-up-composer\s*\{[^}]*position:\s*fixed;/);
+    expect(responsiveCss).toMatch(/\.follow-up-composer\s*\{\s*position:\s*static;\s*\}/);
+    expect(responsiveCss).toMatch(/\.preview-actions\s*>\s*button\.preview-compare-btn\s*\{\s*display:\s*none;\s*\}/);
+    expect(responsiveCss).toMatch(/\.preview-actions\s*>\s*button\.icon-button\s*\{[^}]*width:\s*32px;[^}]*min-width:\s*32px;/);
+  });
+
+  it("主题切换无过渡闪烁、报告表格横向滚动、帮助面板仅 focus-visible 与定时任务高 z-index", () => {
+    expect(baseCss).toMatch(/html\.theme-switching[\s\S]*?transition:\s*none\s*!important;/);
+    expect(reportCss).toMatch(/\.report-table-wrap\s*\{[^}]*overflow-x:\s*auto;/);
+    expect(a11yCss).not.toMatch(/\.help-panel:focus,/);
+    expect(a11yCss).toMatch(/\.help-panel:focus-visible\s*\{/);
+    expect(modalsCss).toMatch(/\.help-panel\s*\{[^}]*max-height:\s*min\(88vh,\s*760px\);/);
+    expect(schedulesCss).toMatch(/\.schedule-panel-backdrop\s*\{[^}]*height:\s*100dvh;[^}]*z-index:\s*260;/);
+    expect(historyCss).toMatch(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?padding-right:\s*10px;/);
   });
 });

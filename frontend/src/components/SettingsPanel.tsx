@@ -40,6 +40,17 @@ function SettingsPanel({ authEnabled, authRole, onLogout }: SettingsPanelProps) 
     return () => dialog.close();
   }, [keyOpen]);
 
+  useEffect(() => {
+    if (!keyOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeSettings();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keyOpen]);
+
   function resetConnectionTest() {
     testRequest.current?.abort();
     testRequest.current = null;

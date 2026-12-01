@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { restoreKernel } from "../sessionRestore";
+import {
+  normalizeCompletedSteps,
+  normalizePlanSteps,
+  restoreCompletedAnalysis,
+  restoreKernel,
+} from "../sessionRestore";
 import type { Session } from "../../types";
 
 function makeSetters() {
@@ -78,5 +83,51 @@ describe("restoreKernel", () => {
     expect(setters.setCompleted).not.toHaveBeenCalled();
     expect(setters.setToolTrace).not.toHaveBeenCalled();
     expect(setters.setCurrentNodeTitle).not.toHaveBeenCalled();
+  });
+
+  it("归一化字符串数组格式的 plan 与 completed_steps（showcase 会话兼容）", () => {
+    const plan = normalizePlanSteps([
+      "订阅明细与 Cohort 口径校验",
+      { id: "s2", name: "留存热力图" },
+      { description: "行动方案" },
+      { id: "s4" },
+      {},
+    ]);
+    expect(plan).toEqual([
+      { id: "step_1", title: "订阅明细与 Cohort 口径校验", instruction: "", success_criteria: "" },
+      { id: "s2", title: "留存热力图", instruction: "", success_criteria: "" },
+      { id: "step_3", title: "行动方案", instruction: "", success_criteria: "" },
+      { id: "s4", title: "s4", instruction: "", success_criteria: "" },
+      { id: "step_5", title: "步骤 5", instruction: "", success_criteria: "" },
+    ]);
+
+    const completed = normalizeCompletedSteps(["订阅明细与 Cohort 口径校验", { id: "s2" }]);
+    expect(completed).toEqual([
+      { id: "订阅明细与 Cohort 口径校验", title: "订阅明细与 Cohort 口径校验", status: "completed" },
+      { id: "s2", title: "s2", status: "completed" },
+    ]);
+
+    const setters = { setResult: vi.fn(), setPlan: vi.fn(), setCompleted: vi.fn() };
+    const restored = restoreCompletedAnalysis(
+      {
+        ...baseSession,
+        last_result: {
+          response: "报告",
+          artifacts: [],
+          plan: ["第一步", "第二步"] as unknown as Session["last_result"] extends { plan: infer P } ? P : never,
+          completed_steps: ["第一步", "第二步"] as unknown as Session["last_result"] extends { completed_steps: infer C } ? C : never,
+        },
+      },
+      setters,
+    );
+    expect(restored).toBe(true);
+    expect(setters.setPlan).toHaveBeenCalledWith([
+      { id: "step_1", title: "第一步", instruction: "", success_criteria: "" },
+      { id: "step_2", title: "第二步", instruction: "", success_criteria: "" },
+    ]);
+    expect(setters.setCompleted).toHaveBeenCalledWith([
+      { id: "第一步", title: "第一步", status: "completed" },
+      { id: "第二步", title: "第二步", status: "completed" },
+    ]);
   });
 });

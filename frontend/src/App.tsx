@@ -19,6 +19,7 @@ import React, {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -70,6 +71,8 @@ import type {
 import { api, ApiError, logout as logoutApi, uploadWithProgress } from "./utils/api";
 import { wait } from "./utils/format";
 import {
+  normalizeCompletedSteps,
+  normalizePlanSteps,
   restoreCompletedAnalysis,
   restoreFollowUps,
   restoreKernel,
@@ -302,8 +305,8 @@ function App() {
       if (useSessionStore.getState().session?.id !== session.id) return;
       setSession((current) => current ? { ...current, last_result: payload } : current);
       setResult(payload);
-      if (payload.plan) setPlan(payload.plan);
-      if (payload.completed_steps) setCompleted(payload.completed_steps);
+      if (payload.plan) setPlan(normalizePlanSteps(payload.plan));
+      if (payload.completed_steps) setCompleted(normalizeCompletedSteps(payload.completed_steps));
     } catch (err) {
       setError(`按配方重跑失败：${err instanceof Error ? err.message : "未知错误"}`);
     } finally {
@@ -356,9 +359,10 @@ function App() {
     return window.innerWidth <= 1024;
   }, []);
 
-  // 抽屉打开时锁定背景滚动：CSS 类 + body position:fixed 保留 scrollY，
-  // 关闭或卸载时精确还原，确保滚轮/触控在遮罩层上产生 0px 穿透漂移。
-  useEffect(() => {
+  // 抽屉打开时锁定背景滚动：useLayoutEffect 确保关闭抽屉（如从侧栏打开定时任务/设置）
+  // 时在浏览器绘制与子弹层挂载聚焦之前就同步释放 body position:fixed 与 scrollY，
+  // 防止移动端 fixed 弹层受残留滚动锁影响。
+  useLayoutEffect(() => {
     if (!sidebarOpen) {
       document.documentElement.classList.remove("sidebar-drawer-open");
       document.body.classList.remove("sidebar-drawer-open");
@@ -601,6 +605,12 @@ function App() {
     setKeyOpen(true);
   }, [setKeyOpen]);
 
+  const closeSchedules = useCallback(() => {
+    setSchedulesOpen(false);
+  }, [setSchedulesOpen]);
+
+  const [dataViewMode, setDataViewMode] = useState<"preview" | "profile" | "sql">("preview");
+
   // 切换到历史会话：拉取完整 session payload，并恢复 result/plan/completed。
   // 失败时（404 等）按 handleSessionLost 处理，避免遗留半残状态。
   // 注意：running 时不覆盖 startedAtRef —— 当前 SSE 流仍在后台跑原分析，
@@ -613,6 +623,7 @@ function App() {
     setError("");
     closeArtifactPreview();
     setSidebarOpen(false);
+    setDataViewMode("preview");
     setSwitchingSessionId(item.id);
     try {
       const latest = await api<Session>(`/api/sessions/${item.id}`);
@@ -1216,8 +1227,6 @@ function App() {
     },
     [session, running, completed, plan, startAnalysis],
   );
-
-  const [dataViewMode, setDataViewMode] = useState<"preview" | "profile" | "sql">("preview");
 
   const handleAskColumn = useCallback(
     (columnName: string) => {
@@ -2112,8 +2121,21 @@ function App() {
         </Suspense>
       )}
       {schedulesOpen && (
-        <Suspense fallback={<LazyFallback />}>
-          <SchedulePanel onClose={() => setSchedulesOpen(false)} />
+        <Suspense
+          fallback={
+            <div
+              className="schedule-panel-backdrop"
+              role="status"
+              aria-busy="true"
+              aria-label="加载中"
+            >
+              <div className="schedule-panel">
+                <div className="lazy-suspense-fallback" />
+              </div>
+            </div>
+          }
+        >
+          <SchedulePanel onClose={closeSchedules} />
         </Suspense>
       )}
       {helpOpen && (

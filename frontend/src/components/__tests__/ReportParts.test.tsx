@@ -171,4 +171,24 @@ describe("markdownComponents", () => {
     const fromCode = render(<>{pre({ children: <code>plain</code> })}</>);
     expect(fromCode.container.querySelector(".code-block-lang")).toHaveTextContent("text");
   });
+
+  it("Markdown 表格自动包裹在 .report-table-wrap 横向滚动容器内", () => {
+    const md = [
+      "| 维度 | 指标A | 指标B | 指标C |",
+      "| --- | --- | --- | --- |",
+      "| 华东 | 100 | 200 | 300 |",
+    ].join("\n");
+    const { container } = render(
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        components={markdownComponents([], vi.fn(), "light")}
+      >
+        {md}
+      </ReactMarkdown>,
+    );
+    const wrap = container.querySelector(".report-table-wrap");
+    expect(wrap).toBeTruthy();
+    expect(wrap?.querySelector("table")).toBeTruthy();
+    expect(wrap?.textContent).toContain("华东");
+  });
 });

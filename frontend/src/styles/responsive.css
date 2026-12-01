@@ -68,11 +68,18 @@
   .task-box-footer .star-border { width: 100%; }
   .run-button, .cancel-button, .plan-review-button { width: 100%; justify-content: center; }
   .preview-backdrop { padding: 0; }
-  .preview-panel { width: 100vw; height: 100vh; border-radius: 0; }
-  .preview-panel > header { padding-inline: 14px; }
-  .preview-panel h2 { max-width: 58vw; font-size: var(--text-base); }
-  .preview-actions > button:not(.icon-button) { width: 32px; gap: 0; padding: 0; justify-content: center; font-size: 0; }
+  .preview-panel { width: 100vw; height: 100vh; height: 100dvh; border-radius: 0; }
+  .preview-panel > header { gap: 8px; padding: 0 10px; }
+  .preview-panel > header > div:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .preview-panel h2 { max-width: 100%; font-size: var(--text-sm); }
+  .preview-actions { flex: 0 0 auto; gap: 4px; }
+  .preview-actions > button:not(.icon-button) { width: 30px; min-width: 30px; height: 32px; min-height: 32px; gap: 0; padding: 0; justify-content: center; font-size: 0; }
+  .preview-actions > button.icon-button { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
   .preview-stage { padding: 8px; }
+  .quality-table-wrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .quality-table thead th,
+  .quality-table tbody td { padding: 7px 10px; font-size: var(--text-xs); }
+  .quality-stats { max-width: 240px; }
   /* 图表编辑面板在窄屏改为垂直布局，输入框撑满宽度 */
   .chart-edit-panel { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px; }
   .chart-edit-panel input[type="text"] { width: 100%; }
@@ -184,17 +191,9 @@
   /* 聊天气泡最大宽度放宽到 90% */
   .chat-bubble { max-width: 90%; }
 
-  /* 跟进输入框固定底部，避免被键盘遮挡 */
+  /* 跟进输入框保持在对话线程正常文档流中，避免悬浮覆盖下方执行记录面板 */
   .follow-up-composer {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 50;
-  }
-  /* 固定输入框会盖住最后 1-2 条追问：给线程底部留出与输入框等高的空间 */
-  .conversation-thread {
-    padding-bottom: 88px;
+    position: static;
   }
 
   /* plan-panel 取消 sticky 定位，避免在窄屏与表格抢空间 */
@@ -242,8 +241,9 @@
   .preset-row::-webkit-scrollbar { display: none; }
   .preset-row button { flex-shrink: 0; }
 
-  /* 预览面板标题给操作区让出更多空间 */
-  .preview-panel h2 { max-width: 46vw; }
+  /* 预览面板标题撑满剩余弹性空间；超小屏隐藏并排对比按钮，确保全屏与关闭严格留在视口内 */
+  .preview-panel h2 { max-width: 100%; }
+  .preview-actions > button.preview-compare-btn { display: none; }
 
   /* 报告正文 padding 收窄 */
   .report-body { padding: 14px 12px 18px; }
@@ -305,6 +305,20 @@
   .section-title,
   .demo-brief,
   .app-main [role="tabpanel"] { scroll-margin-top: 68px; }
+}
+@media (max-width: 768px) and (hover: hover) {
+  .history-list li:has(.history-actions) > button { padding-right: 10px; }
+  .history-list li:has(.history-actions):hover > button,
+  .history-list li:has(.history-actions):focus-within > button { padding-right: 100px; }
+}
+@media (max-width: 680px) {
+  /* 覆盖 @media (pointer: coarse) 的 40px/44px 规则，保证移动端预览头部按钮（含全屏与关闭）严格位于 390px 内 */
+  .preview-panel > header { gap: 8px; padding: 0 10px; }
+  .preview-panel > header > div:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .preview-panel h2 { max-width: 100%; font-size: var(--text-sm); }
+  .preview-actions { flex: 0 0 auto; gap: 4px; }
+  .preview-actions > button:not(.icon-button) { width: 30px; min-width: 30px; height: 32px; min-height: 32px; gap: 0; padding: 0; justify-content: center; font-size: 0; }
+  .preview-actions > button.icon-button { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
 }
 @media (max-width: 640px) {
   /* 手机端顶栏单行紧凑：面包屑仅保留当前名称并省略截断；

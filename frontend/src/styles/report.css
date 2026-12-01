@@ -138,11 +138,27 @@
 .report-body blockquote p { margin: 4px 0; }
 .report-body hr { margin: 20px 0; border: 0; border-top: 1px solid var(--border-muted); }
 .report-body img { max-width: 100%; height: auto; border-radius: var(--radius-sm); }
-/* 报告内表格独立样式，不复用 .data-view 的横向滚动表（那是给原始数据用的）。
-   报告表格通常列数少、内容紧凑，用纵向条纹和细边框即可。 */
+/* 报告内表格独立样式，外层 .report-table-wrap 负责窄屏/宽表横向滚动，避免右列被裁切。 */
+.report-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 16px 0;
+  border: 1px solid var(--border-muted);
+  border-radius: var(--radius-md);
+}
 .report-body table { margin: 16px 0; width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.report-table-wrap table,
+.report-body .report-table-wrap table,
+.chat-bubble.is-assistant .chat-bubble-content .report-table-wrap table { margin: 0; min-width: 100%; width: max-content; }
 .report-body thead th { padding: 10px 14px; background: var(--canvas-subtle); border: 1px solid var(--border-default); color: var(--fg-default); font-weight: 700; text-align: left; }
 .report-body tbody td { padding: 9px 14px; border: 1px solid var(--border-muted); color: var(--fg-default); vertical-align: top; }
+.report-table-wrap thead th:first-child,
+.report-table-wrap tbody td:first-child { border-left: 0; }
+.report-table-wrap thead th:last-child,
+.report-table-wrap tbody td:last-child { border-right: 0; }
+.report-table-wrap thead tr:first-child th { border-top: 0; }
+.report-table-wrap tbody tr:last-child td { border-bottom: 0; }
 .report-body tbody tr:nth-child(even) td { background: var(--canvas-subtle); }
 .report-body tbody tr:hover td { background: var(--accent-subtle); }
 .report-toggle { width: 100%; min-height: 42px; padding: 0 20px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-top: 1px solid var(--border-muted); border-radius: 0 0 var(--radius-lg) var(--radius-lg); background: var(--canvas-subtle); color: var(--fg-muted); font-size: var(--text-sm); font-weight: 600; transition: background var(--duration) var(--ease-out), color var(--duration) var(--ease-out); }

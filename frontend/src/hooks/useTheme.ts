@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { THEME_KEY } from "../constants";
 
 type Theme = "light" | "dark";
@@ -38,8 +38,32 @@ function useTheme(): UseThemeResult {
     if (saved) return saved;
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   });
+  const isFirstMountRef = useRef(true);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    const root = document.documentElement;
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      root.dataset.theme = theme;
+      return;
+    }
+    root.classList.add("theme-switching");
+    root.dataset.theme = theme;
+    // 强制同步样式重算，保证按钮、指标卡、标签与画布在单帧内原子换肤，无对比度闪白/闪黑。
+    void window.getComputedStyle(root).color;
+    let frameId = 0;
+    if (typeof window.requestAnimationFrame === "function") {
+      frameId = window.requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    } else {
+      root.classList.remove("theme-switching");
+    }
+    return () => {
+      if (frameId && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(frameId);
+      }
+      root.classList.remove("theme-switching");
+    };
   }, [theme]);
   // 跟随系统模式：仅在用户尚未显式手动选择（localStorage 无值）时跟随系统主题变化。
   // 首次挂载不再向 localStorage 写入默认值，确保系统切换深浅色时能实时响应。
