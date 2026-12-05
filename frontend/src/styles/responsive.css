@@ -379,3 +379,17 @@
     display: none !important;
   }
 }
+
+/* ---------- 手机抽屉：历史区展开的高度修复 ----------
+   矮屏（约 640~760 可用高度区间）历史区被 flex:1 挤压：头部+搜索+筛选条
+   已占 ~126px，列表滚动区被压到接近 0，表现为"看不到历史会话也滑不动"。
+   抽屉内改为自然高度：抽屉整体可滚动（用户要的"下滑"），列表独立限高滚动。 */
+@media (max-width: 1024px) {
+  .sidebar { overflow-y: auto; }
+  .history-section.is-expanded {
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .history-scroll { max-height: 40dvh; }
+}
