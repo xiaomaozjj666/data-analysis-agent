@@ -626,7 +626,7 @@ function App() {
     setDataViewMode("preview");
     setSwitchingSessionId(item.id);
     try {
-      const latest = await api<Session>(`/api/sessions/${item.id}`);
+      const latest = await api<Session>(`/api/sessions/${item.id}`, { retries: 2 });
       setSession(latest);
       // 恢复目标会话的草稿（若有），否则清空
       setTask(taskDraftsRef.current[item.id] || "");

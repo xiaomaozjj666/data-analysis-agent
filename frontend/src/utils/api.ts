@@ -5,6 +5,12 @@ type HeadersInit = Record<string, string>;
 interface ApiOptions extends RequestInit {
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * 网络层故障（TypeError: Failed to fetch / 超时）时的额外重试次数，默认 0。
+   * 仅对「连接级失败」生效：服务器已响应（ApiError，含 4xx/5xx）与用户主动
+   * 取消（AbortSignal）一律不重试。用于移动网络跨境链路不稳时的自愈。
+   */
+  retries?: number;
 }
 
 interface ErrorPayload {
@@ -58,7 +64,38 @@ class ApiError extends Error {
 }
 
 async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise<T> {
-  const { timeoutMs = 30000, signal: providedSignal, ...fetchOptions } = options;
+  const { timeoutMs = 30000, signal: providedSignal, retries = 0, ...fetchOptions } = options;
+  const maxAttempts = Math.max(0, Math.floor(retries)) + 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await apiAttempt<T>(path, timeoutMs, providedSignal, fetchOptions);
+    } catch (err) {
+      const error = err as Error;
+      // 用户主动取消：绝不重试（否则会制造"取消后又冒出来"的幽灵请求）
+      if (providedSignal?.aborted) throw error;
+      // 服务器已响应（含 4xx/5xx）：重试改变不了结果，立即抛给上层
+      if (err instanceof ApiError) throw error;
+      // 仅网络层故障可自愈：fetch 的 TypeError（Failed to fetch）与内部超时
+      const transient = err instanceof TypeError || error.name === "TimeoutError";
+      if (!transient || attempt >= maxAttempts) {
+        if (error.name === "TimeoutError") throw new Error("连接服务超时，请检查网络后重试。");
+        throw error;
+      }
+      // 指数退避：400ms / 800ms …；移动网络瞬时抖动常在 1 秒内恢复
+      await new Promise((resolve) => window.setTimeout(resolve, 400 * attempt));
+    }
+  }
+  // 理论不可达：循环最后一轮要么 return 要么 throw
+  throw new Error("请求失败");
+}
+
+// 单次请求尝试。重试语义由外层 api() 负责，这里保持"只尝试一次"的原子行为。
+async function apiAttempt<T = unknown>(
+  path: string,
+  timeoutMs: number,
+  providedSignal: AbortSignal | undefined,
+  fetchOptions: RequestInit,
+): Promise<T> {
   // 无论调用方是否传入取消信号，都保留内部超时：轮询请求带着用户信号调用时，
   // 若服务端半开连接（进程被冻住/网络黑洞），没有超时就会永久 pending，
   // 前端会一直停在"检查中"。外部中止通过 forwardAbort 转接到内部 controller，
@@ -97,8 +134,13 @@ async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise
       // 用户取消优先于超时：即使两者几乎同时发生，也保持 AbortError 语义，
       // 让上层把它当成"主动停止"而不是网络故障。
       if (providedSignal?.aborted) throw error;
-      // 内部超时取消：给通用超时提示，不硬编码部署平台名称
-      if (timedOut) throw new Error("连接服务超时，请检查网络后重试。");
+      // 内部超时取消：给通用超时提示，不硬编码部署平台名称。
+      // name 标成 TimeoutError 供外层重试判断，提示文案由 api() 最终失败时统一给出。
+      if (timedOut) {
+        const timeoutErr = new Error("连接服务超时，请检查网络后重试。");
+        timeoutErr.name = "TimeoutError";
+        throw timeoutErr;
+      }
       throw error;
     }
     throw error;
