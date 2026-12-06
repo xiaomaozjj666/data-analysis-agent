@@ -393,7 +393,6 @@ export function simplifyPlotlyForThumb(
   // gl 画布背景色需重渲染，卡片内没有该修复链）；卡片点击本来就是
   // 打开完整交互图。dragmode=false 禁用拖拽缩放层。
   layout.dragmode = false;
-  layout.hovermode = false;
   delete layout.height;
   delete layout.width;
   // 图内按钮（"主体尺度/全量视图"、"显示抽样原始点/只看密度图"）在 209×131 的
@@ -610,6 +609,20 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === "dark");
   // 已用 newPlot 初始化过；主题切换时改用 react 原地换肤，不重建 DOM
   const renderedRef = useRef<HTMLDivElement | null>(null);
+  const plotlyRef = useRef<{ Fx?: { unhover?: (el: HTMLElement) => void } } | null>(null);
+
+  // 保留缩略图悬停读数交互，但在移出卡片或点击打开完整弹窗时立刻清理 hover 浮层，
+  // 避免关闭预览弹窗后卡片上残留悬停提示框。
+  const clearHover = () => {
+    const el = renderedRef.current;
+    const unhover = plotlyRef.current?.Fx?.unhover;
+    if (!el || typeof unhover !== "function") return;
+    try {
+      unhover(el);
+    } catch {
+      /* ignore */
+    }
+  };
 
   // previewUrl 变更时清掉旧 figure 与失败状态，避免切换产物后继续渲染上一张图；
   // 同一 previewUrl 进出视口时直接复用已缓存的 figure，不重复请求。
@@ -668,6 +681,7 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
     (async () => {
       try {
         const Plotly = (await import("plotly.js-dist-min")).default;
+        plotlyRef.current = Plotly as unknown as { Fx?: { unhover?: (el: HTMLElement) => void } };
         const el = containerRef.current;
         if (disposed || !el) return;
         const { data, layout } = simplifyPlotlyForThumb(figure, theme);
@@ -736,7 +750,16 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
       </div>
     );
   }
-  return <div ref={containerRef} className="plotly-thumb" role="img" aria-label={alt} />;
+  return (
+    <div
+      ref={containerRef}
+      className="plotly-thumb"
+      role="img"
+      aria-label={alt}
+      onMouseLeave={clearHover}
+      onClickCapture={clearHover}
+    />
+  );
 });
 
 export default PlotlyThumb;

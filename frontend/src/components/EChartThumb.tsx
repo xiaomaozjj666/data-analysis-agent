@@ -776,6 +776,15 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
   // 标记 DOM 上是否曾真正初始化过 echarts 实例：inView === false 初始挂载时
   // 绝不提前触发 import("echarts")（避免首屏拉取 1.1 MB 图表库）。
   const initializedRef = useRef(false);
+  const instanceRef = useRef<{ dispatchAction?: (payload: { type: string }) => void } | null>(null);
+
+  const clearTip = () => {
+    try {
+      instanceRef.current?.dispatchAction?.({ type: "hideTip" });
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -836,6 +845,7 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
           renderer: needsGl ? "canvas" : "svg",
         });
         initializedRef.current = true;
+        instanceRef.current = instance as unknown as { dispatchAction?: (payload: { type: string }) => void };
         instance.setOption(simplify);
         // 布局稳定后再强重绘一次，修复 init 与最终 CSS 尺寸不一致
         // （rAF + 超时双保险：隐藏标签页里 rAF 冻结，超时保证执行）
@@ -855,6 +865,7 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
       if (chart) {
         chart.dispose();
         initializedRef.current = false;
+        instanceRef.current = null;
       }
     };
   }, [previewUrl, theme, inView, containerRef]);
@@ -868,7 +879,16 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
       </div>
     );
   }
-  return <div ref={containerRef} className="echart-thumb" role="img" aria-label={alt} />;
+  return (
+    <div
+      ref={containerRef}
+      className="echart-thumb"
+      role="img"
+      aria-label={alt}
+      onMouseLeave={clearTip}
+      onClickCapture={clearTip}
+    />
+  );
 });
 
 export default EChartThumb;
