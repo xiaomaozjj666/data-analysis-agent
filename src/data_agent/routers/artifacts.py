@@ -328,7 +328,7 @@ def get_plotly_option(session_id: str, filename: str) -> Response:
     figure = _decode_plotly_typed_arrays(figure)
     _sample_plotly_figure_for_thumb(figure)
     return Response(
-        content=json.dumps(figure, ensure_ascii=False),
+        content=json.dumps(figure, ensure_ascii=False, allow_nan=False),
         media_type="application/json",
         headers={"Cache-Control": "private, no-store"},
     )

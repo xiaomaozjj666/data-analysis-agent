@@ -792,6 +792,8 @@ describe("EChartThumb component", () => {
     );
     const gs = (gauge.series as Array<Record<string, unknown>>)[0];
     expect((gs.title as Record<string, unknown>).color).toBe("#9aa0a6");
+    expect((gs.title as Record<string, unknown>).offsetCenter).toEqual([0, "74%"]);
+    expect((gs.detail as Record<string, unknown>).offsetCenter).toEqual([0, "18%"]);
     expect(((gs.axisLine as Record<string, unknown>).lineStyle as Record<string, unknown>).color).toEqual([[1, "#2e3545"]]);
 
     const sankey = simplifyForThumb(
@@ -801,6 +803,7 @@ describe("EChartThumb component", () => {
       true,
     );
     const sk = (sankey.series as Array<Record<string, unknown>>)[0];
+    expect((sk.label as Record<string, unknown>).show).toBe(false);
     expect((sk.label as Record<string, unknown>).color).toBe("#9aa0a6");
   });
 });

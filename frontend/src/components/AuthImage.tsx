@@ -12,9 +12,10 @@ interface AuthImageProps {
   alt?: string;
   className?: string;
   loading?: "lazy" | "eager";
+  onError?: () => void;
 }
 
-function AuthImage({ src, alt = "", className, loading = "lazy" }: AuthImageProps) {
+function AuthImage({ src, alt = "", className, loading = "lazy", onError }: AuthImageProps) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -35,14 +36,17 @@ function AuthImage({ src, alt = "", className, loading = "lazy" }: AuthImageProp
         setObjectUrl(createdUrl);
       })
       .catch(() => {
-        if (!disposed) setFailed(true);
+        if (!disposed) {
+          setFailed(true);
+          onError?.();
+        }
       });
     return () => {
       disposed = true;
       controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [src]);
+  }, [src, onError]);
 
   if (failed || !objectUrl) return null;
   return <img src={objectUrl} alt={alt} className={className} loading={loading} />;

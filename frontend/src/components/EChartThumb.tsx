@@ -532,7 +532,7 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
           borderWidth: 1,
           gapWidth: 1,
         };
-      } else if (type === "funnel" || type === "sankey") {
+      } else if (type === "funnel") {
         s.top = 6;
         s.bottom = 6;
         s.left = 8;
@@ -541,11 +541,21 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
         if (!label || label.show !== false) {
           s.label = { ...(label ?? {}), fontSize: 8, color: textColor };
         }
+      } else if (type === "sankey") {
+        s.top = 6;
+        s.bottom = 6;
+        s.left = 8;
+        s.right = 8;
+        // 缩略卡内隐藏桑基节点文字，避免右侧节点被裁切成单字/数字；悬停与全图仍可读完整标签
+        s.label = { ...(asRecord(s.label) ?? {}), show: false, fontSize: 8, color: textColor };
       } else if (type === "gauge") {
         const title = asRecord(s.title) ?? {};
-        s.title = { ...title, fontSize: 8, color: textColor };
+        s.title = { ...title, fontSize: 7, offsetCenter: [0, "74%"], color: textColor };
         const detail = asRecord(s.detail) ?? {};
-        s.detail = { ...detail, fontSize: 11 };
+        s.detail = { ...detail, fontSize: 10, offsetCenter: [0, "18%"] };
+        s.axisLabel = { show: false };
+        s.axisTick = { show: false };
+        s.splitLine = { show: false };
         const axisLine = asRecord(s.axisLine) ?? {};
         const lineStyle = asRecord(axisLine.lineStyle) ?? {};
         s.axisLine = {

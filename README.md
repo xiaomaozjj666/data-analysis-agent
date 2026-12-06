@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/FastAPI-API-009688" alt="FastAPI" />
   <img src="https://img.shields.io/badge/LangGraph-agent-4D6BFE" alt="LangGraph" />
   <img src="https://img.shields.io/badge/Docker-ready-2496ED" alt="Docker" />
-  <img src="https://img.shields.io/badge/tests-2160%20backend%20%C2%B7%20587%20frontend-brightgreen" alt="后端 2160 项、前端 587 项自动化测试" />
+  <img src="https://img.shields.io/badge/tests-2176%20backend%20%C2%B7%20590%20frontend-brightgreen" alt="后端 2176 项、前端 590 项自动化测试" />
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" />
 </p>
 

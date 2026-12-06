@@ -558,3 +558,34 @@ def test_plotly_embed_300k_completes_and_reports_counts():
     assert (before, after) == (n, _EMBED_MAX_POINTS)
     assert len(sampled["data"][0]["x"]) == _EMBED_MAX_POINTS
     assert elapsed < 20.0, f"30 万点嵌入抽样用时 {elapsed:.3f}s，疑似挂死"
+
+
+def test_decode_plotly_typed_arrays_sanitizes_nonfinite_floats():
+    """含 NaN / ±Inf 的 bdata 与裸浮点统一规整为 None，确保 /plotly-json 始终输出严格 RFC 8259 JSON。"""
+    import base64
+
+    arr = np.array([1.5, np.nan, np.inf, -np.inf, 4.25], dtype=np.float64)
+    payload = {
+        "data": [
+            {
+                "type": "scatter",
+                "y": {"dtype": "f8", "bdata": base64.b64encode(arr.tobytes()).decode("ascii")},
+                "extra": [float("nan"), 2.0],
+            }
+        ]
+    }
+    decoded = chart_sampling._decode_plotly_typed_arrays(payload)
+    assert decoded["data"][0]["y"] == [1.5, None, None, None, 4.25]
+    assert decoded["data"][0]["extra"] == [None, 2.0]
+    serialized = json.dumps(decoded, allow_nan=False)
+    assert "NaN" not in serialized and "Infinity" not in serialized
+
+
+def test_plotly_dark_mode_script_handles_delayed_plot_and_3d_scene():
+    """暗色主题脚本应兼容延迟初始化（重试 + load + plotly_afterplot）并切换 3D scene.bgcolor。"""
+    from data_agent.tools._plotly_render import _PLOTLY_DARK_MODE_SCRIPT
+
+    assert "_themeRetries" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "plotly_afterplot" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "window.addEventListener('load', applyTheme)" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "update['scene.bgcolor']" in _PLOTLY_DARK_MODE_SCRIPT

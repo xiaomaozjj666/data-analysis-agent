@@ -495,8 +495,57 @@ describe("PlotlyThumb component", () => {
         alt="销量与利润"
       />,
     );
-    // 失败后不渲染 plotly（newPlot 不应被调用），回退组件接管
+    // 失败后不渲染 plotly（newPlot 不应被调用），回退组件接管；若静态 PNG 也失败（503）则展示图标兜底
     await waitFor(() => expect(plotlyModule.newPlot).not.toHaveBeenCalled());
+    await waitFor(() => expect(document.querySelector(".echart-thumb-fallback")).toBeTruthy());
+  });
+
+  it("compacts sankey, parcoords, splom, and scatter text overlays in thumbnails", () => {
+    const sankey = simplifyPlotlyForThumb(
+      {
+        data: [
+          {
+            type: "sankey",
+            node: { label: ["A", "B", "C", "D", "E", "F"] },
+            link: { source: [0], target: [1], value: [10] },
+          },
+        ],
+        layout: {},
+      },
+      true,
+    );
+    const skTrace = sankey.data[0] as { node: { label: string[] }; arrangement: string };
+    expect(skTrace.arrangement).toBe("snap");
+    expect(skTrace.node.label).toEqual(["", "", "", "", "", ""]);
+
+    const parcoords = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "parcoords", dimensions: [{ label: "续航", values: [500, 600] }] }],
+        layout: {},
+      },
+      false,
+    );
+    expect((parcoords.layout.margin as { t: number }).t).toBe(18);
+
+    const splom = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "splom", dimensions: [{ label: "ctDNA", values: [1, 2] }] }],
+        layout: { xaxis: {}, yaxis: {} },
+      },
+      false,
+    );
+    expect(((splom.data[0] as { dimensions: Array<{ label: string }> }).dimensions)[0].label).toBe("");
+    expect((splom.layout.yaxis as { showticklabels: boolean }).showticklabels).toBe(false);
+
+    const scatter = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "scatter", mode: "markers+text", x: [1, 2], y: [3, 4], text: ["A", "B"] }],
+        layout: {},
+      },
+      false,
+    );
+    expect((scatter.data[0] as { mode: string }).mode).toBe("markers");
+    expect((scatter.data[0] as { text?: unknown }).text).toBeUndefined();
   });
 
   it("previewUrl 变化时重新拉取新图表数据", async () => {

@@ -194,7 +194,11 @@ function countHeatmapCells(z: unknown): number {
   return z.length;
 }
 
-function simplifyNonDensityTraces(data: unknown[], is3d: boolean): unknown[] {
+function simplifyNonDensityTraces(
+  data: unknown[],
+  is3d: boolean,
+  fontColor: string,
+): unknown[] {
   if (!Array.isArray(data)) return data;
   return data.map((trace) => {
     const record = asRecord(trace);
@@ -221,6 +225,54 @@ function simplifyNonDensityTraces(data: unknown[], is3d: boolean): unknown[] {
     }
     if (record.type === "waterfall") {
       const copy: Record<string, unknown> = { ...record };
+      delete copy.text;
+      delete copy.texttemplate;
+      return copy;
+    }
+    if (record.type === "sankey") {
+      const copy: Record<string, unknown> = {
+        ...record,
+        arrangement: "snap",
+        textfont: { ...(asRecord(record.textfont) ?? {}), size: 7, color: fontColor },
+      };
+      const node = asRecord(record.node);
+      if (node) {
+        const nextNode: Record<string, unknown> = { ...node, pad: 6 };
+        if (Array.isArray(node.label) && node.label.length >= 6) {
+          nextNode.label = node.label.map(() => "");
+        }
+        copy.node = nextNode;
+      }
+      return copy;
+    }
+    if (record.type === "parcoords") {
+      return {
+        ...record,
+        labelfont: { ...(asRecord(record.labelfont) ?? {}), size: 7, color: fontColor },
+        tickfont: { ...(asRecord(record.tickfont) ?? {}), size: 6, color: fontColor },
+        rangefont: { ...(asRecord(record.rangefont) ?? {}), size: 6, color: fontColor },
+      };
+    }
+    if (record.type === "splom") {
+      const copy: Record<string, unknown> = { ...record };
+      const marker = asRecord(record.marker);
+      if (marker) {
+        copy.marker = { ...marker, size: Math.min(typeof marker.size === "number" ? marker.size : 4, 3), showscale: false };
+      }
+      if (Array.isArray(record.dimensions)) {
+        copy.dimensions = record.dimensions.map((dim) => {
+          const d = asRecord(dim);
+          return d ? { ...d, label: "" } : dim;
+        });
+      }
+      return copy;
+    }
+    if ((record.type === "scatter" || record.type === "scattergl") && typeof record.mode === "string" && record.mode.includes("text")) {
+      const nextMode = record.mode
+        .split("+")
+        .filter((part) => part.trim() !== "text")
+        .join("+") || "markers";
+      const copy: Record<string, unknown> = { ...record, mode: nextMode };
       delete copy.text;
       delete copy.texttemplate;
       return copy;
@@ -272,11 +324,15 @@ export function simplifyPlotlyForThumb(
   const is3d = hasScene || has3dTrace;
   const hasGeo = Boolean(asRecord(layout.geo));
   const hasPolar = Boolean(asRecord(layout.polar));
+  const hasParcoords =
+    Array.isArray(rawData) && rawData.some((trace) => asRecord(trace)?.type === "parcoords");
+  const hasSplom =
+    Array.isArray(rawData) && rawData.some((trace) => asRecord(trace)?.type === "splom");
   const isTightSpecial =
     Array.isArray(rawData) &&
     rawData.some((trace) => {
       const t = asRecord(trace)?.type;
-      return typeof t === "string" && (t === "sankey" || t === "parcoords" || t === "scattergeo" || t === "choropleth");
+      return typeof t === "string" && (t === "sankey" || t === "scattergeo" || t === "choropleth");
     });
   // 缩略图统一去掉 layout.annotations（避免峰值/UCL 等标注在 209×131 卡片内重叠或裁切；完整预览保留全部标注）
   delete layout.annotations;
@@ -285,11 +341,17 @@ export function simplifyPlotlyForThumb(
     delete layout.shapes;
     // 轴刻度与轴名全部隐掉，留着边距只是浪费 131px 的绘图区
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
+  } else if (hasParcoords) {
+    // 平行坐标顶部维度标题与上限值需要留白，防止顶部被裁切
+    layout.margin = { l: 10, r: 10, t: 18, b: 8 };
+  } else if (hasSplom) {
+    // 散点矩阵隐掉密集维度轴文字，收紧四周边距让子图阵列清晰呈现
+    layout.margin = { l: 6, r: 6, t: 6, b: 6 };
   } else if (is3d || hasGeo || isTightSpecial) {
-    // 3D / 地图 / 桑基 / 平行坐标自带空间，收紧边距让主体铺满 211×132 缩略卡
+    // 3D / 地图 / 桑基自带空间，收紧边距让主体铺满 211×132 缩略卡
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
   } else if (hasPolar) {
-    layout.margin = { l: 14, r: 14, t: 12, b: 12 };
+    layout.margin = { l: 20, r: 20, t: 16, b: 16 };
   } else {
     layout.margin = { l: 36, r: 8, t: 14, b: 22 };
   }
@@ -323,6 +385,10 @@ export function simplifyPlotlyForThumb(
         size: 9,
         color: theme.font,
       };
+      if (hasSplom) {
+        copy.showticklabels = false;
+        copy.ticks = "";
+      }
       layout[key] = density ? densityAxis(copy, theme.font) : copy;
     }
   }
@@ -370,7 +436,7 @@ export function simplifyPlotlyForThumb(
         ...(asRecord(polar.angularaxis) ?? {}),
         gridcolor: theme.grid,
         linecolor: theme.zeroLine,
-        tickfont: { size: 7, color: theme.font },
+        tickfont: { size: 6, color: theme.font },
       },
       radialaxis: {
         ...(asRecord(polar.radialaxis) ?? {}),
@@ -387,7 +453,7 @@ export function simplifyPlotlyForThumb(
     data = densityTraces(rawData, densityColorscale);
   } else {
     const themed = isDark ? adaptTracesForDark(rawData) : rawData;
-    data = simplifyNonDensityTraces(themed, is3d);
+    data = simplifyNonDensityTraces(themed, is3d, theme.font);
   }
   return { data, layout };
 }
@@ -403,6 +469,7 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
   // 产物网格几十张卡时，常驻实例数从"卡片总数"降到"可见数"。
   const { ref: containerRef, inView } = useInView<HTMLDivElement>("240px");
   const [failed, setFailed] = useState(false);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
   const [figure, setFigure] = useState<FigureShape | null>(null);
   const loadedUrlRef = useRef<string | null>(null);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === "dark");
@@ -417,6 +484,7 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
       renderedRef.current = null;
       setFigure(null);
       setFailed(false);
+      setFallbackFailed(false);
     }
     if (!inView) return;
     if (loadedUrlRef.current === previewUrl) return;
@@ -515,8 +583,15 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
   }, []);
 
   if (failed) {
-    if (fallbackSrc) {
-      return <AuthImage src={fallbackSrc} alt={alt} loading="lazy" />;
+    if (fallbackSrc && !fallbackFailed) {
+      return (
+        <AuthImage
+          src={fallbackSrc}
+          alt={alt}
+          loading="lazy"
+          onError={() => setFallbackFailed(true)}
+        />
+      );
     }
     const { Icon } = pickChartIcon(alt);
     return (

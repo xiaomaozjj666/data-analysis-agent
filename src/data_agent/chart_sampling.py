@@ -401,14 +401,16 @@ _PLOTLY_SAMPLE_TRACE_TYPES = {
 
 
 def _decode_plotly_typed_arrays(value: Any) -> Any:
-    """递归解码 Plotly typed-array 序列化，返回普通 Python list。
+    """递归解码 Plotly typed-array 序列化，返回标准 JSON 兼容的普通 Python list。
 
     plotly.py 的 ``fig.to_json()`` 默认把 numpy 数组压缩成
     ``{"dtype": "f4", "bdata": "<base64>"}``（30 万行散点的 x/y 都是
     这种形式，直接当 dict 处理无法统计/抽样）。解码后用标准 JSON
-    数组返回，等距抽样与 json.dumps 都按普通列表工作；
-    plotly.js 对普通数组同样支持。
+    数组返回，同时把浮点的 NaN / ±Inf 规整为 ``None``（JSON ``null``），
+    防止 ``json.dumps`` 输出非标准 ``NaN`` 导致浏览器 ``JSON.parse`` 失败。
     """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     if isinstance(value, dict):
         dtype = value.get("dtype")
         bdata = value.get("bdata")
@@ -423,7 +425,10 @@ def _decode_plotly_typed_arrays(value: Any) -> Any:
 
                 import numpy as np
 
-                return np.frombuffer(base64.b64decode(bdata), dtype=np.dtype(dtype)).tolist()
+                arr = np.frombuffer(base64.b64decode(bdata), dtype=np.dtype(dtype))
+                if np.issubdtype(arr.dtype, np.floating) and not np.isfinite(arr).all():
+                    return [None if not math.isfinite(v) else v for v in arr.tolist()]
+                return arr.tolist()
             except Exception:
                 return value
         return {key: _decode_plotly_typed_arrays(item) for key, item in value.items()}

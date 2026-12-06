@@ -438,8 +438,9 @@ function App() {
       typeof window.matchMedia === "function"
         ? window.matchMedia("(max-width: 1024px)")
         : null;
-    const onMediaChange = (event: MediaQueryListEvent) => {
-      if (!event.matches) setSidebarOpen(false);
+    const onMediaChange = () => {
+      // 跨 1024px 断点切换（移动端↔桌面端任意方向）一律收起抽屉，避免缩窄窗口后遮罩残留。
+      setSidebarOpen(false);
     };
     if (media) {
       if (typeof media.addEventListener === "function") {

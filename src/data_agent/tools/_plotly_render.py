@@ -476,10 +476,30 @@ _PLOTLY_DARK_MODE_SCRIPT = (
     if (t === 'light') return false;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
+  var _themeRetries = 0;
   function applyTheme() {
     var isDark = getIsDark();
+    document.documentElement.style.background = isDark ? '#1c2433' : '#fbfaf5';
+    document.body.style.background = isDark ? '#1c2433' : '#fbfaf5';
     var plotEl = document.querySelector('.plotly-graph-div');
-    if (!plotEl) return;
+    if (!plotEl || !plotEl.layout || !window.Plotly) {
+      if (_themeRetries < 40) {
+        _themeRetries += 1;
+        setTimeout(applyTheme, 150);
+      }
+      return;
+    }
+    _themeRetries = 0;
+    if (!plotEl.__themeAfterplotBound && typeof plotEl.on === 'function') {
+      plotEl.__themeAfterplotBound = true;
+      plotEl.on('plotly_afterplot', function() {
+        var darkNow = getIsDark();
+        var expectedBg = darkNow ? '#1c2433' : '#fbfaf5';
+        if (plotEl.layout && plotEl.layout.paper_bgcolor !== expectedBg) {
+          setTimeout(applyTheme, 30);
+        }
+      });
+    }
     // 注意：relayout 的键必须是相对 figure 根节点的属性路径（如
     // 'paper_bgcolor' / 'font.color'）。带 'layout.' 前缀的写法（旧版
     // bug）在 Plotly v3 会被静默忽略，导致暗色只改了页面背景、
@@ -501,8 +521,9 @@ _PLOTLY_DARK_MODE_SCRIPT = (
       update[key + '.gridcolor'] = isDark ? '#2a3445' : '#E5ECE9';
       update[key + '.zerolinecolor'] = isDark ? '#3a4458' : '#C9D5D1';
     });
-    // 3D 场景的轴面板/网格不在这套 xaxis 规则里，单独跟主题切换。
+    // 3D 场景的轴面板/网格/画布背景不在这套 xaxis 规则里，单独跟主题切换。
     if (plotEl.layout.scene) {
+      update['scene.bgcolor'] = isDark ? '#1c2433' : '#fbfaf5';
       ['xaxis', 'yaxis', 'zaxis'].forEach(function(axis) {
         update['scene.' + axis + '.backgroundcolor'] = isDark ? '#1a2626' : '#e9e6dc';
         update['scene.' + axis + '.gridcolor'] = isDark ? '#2a3445' : 'rgba(16,42,42,0.24)';
@@ -566,7 +587,8 @@ _PLOTLY_DARK_MODE_SCRIPT = (
     document.body.style.background = isDark ? '#1c2433' : '#fbfaf5';
   }
   setTimeout(applyTheme, 100);
-  var observer = new MutationObserver(function() { setTimeout(applyTheme, 50); });
+  window.addEventListener('load', applyTheme);
+  var observer = new MutationObserver(function() { _themeRetries = 0; setTimeout(applyTheme, 50); });
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   // 响应式重绘：监听窗口尺寸变化，防抖 150ms 后调用 Plotly.Plots.resize，
