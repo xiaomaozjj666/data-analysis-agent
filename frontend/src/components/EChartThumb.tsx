@@ -292,7 +292,11 @@ function remapVisualMapSeries(visualMap: unknown, indexMap: Map<number, number>)
 // 数据系列（柱条/箱线/散点）与关键标注（markPoint 等）全部保留；
 // 但保留最小 tooltip（剥离 formatter 后走默认样式），卡片悬停即可
 // 读数——与 Plotly 交互迷你图体验一致。
-function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Record<string, unknown> {
+function simplifyForThumb(
+  option: Record<string, unknown>,
+  isDark: boolean,
+  getHostRect?: () => DOMRect | undefined,
+): Record<string, unknown> {
   const output: Record<string, unknown> = { ...option };
   // 迷你图不需要的顶层组件
   delete output.title;
@@ -349,21 +353,45 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
       show: false,
       inRange: { color: mappedColors },
     };
-  } else if (output.tooltip) {
-    // formatter 是 JS 函数字符串，已在上游剥离；保留 trigger 走默认样式
+  } else {
+    const thumbTooltipPosition = (
+      point: [number, number],
+      _params: unknown,
+      _dom: HTMLElement,
+      _rect: unknown,
+      size: { contentSize: [number, number]; viewSize: [number, number] },
+    ): [number, number] => {
+      // 浮窗放在 211×132 缩略画布外侧的卡片留白翼区，彻底不遮挡图表主体；
+      // 结合容器在视口中的实际位置自动选右侧或左侧翼区，绝不溢出浏览器视口。
+      const [tipW, tipH] = size.contentSize;
+      const [viewW, viewH] = size.viewSize;
+      const y = Math.max(0, Math.min(point[1] - tipH / 2, viewH - tipH));
+      const hostRect = getHostRect?.();
+      const canPlaceRight = !hostRect || hostRect.right + tipW + 16 <= window.innerWidth;
+      const canPlaceLeft = !hostRect || hostRect.left - tipW - 16 >= 0;
+      if (canPlaceRight) return [viewW + 10, y];
+      if (canPlaceLeft) return [-tipW - 10, y];
+      return [Math.max(0, Math.min(point[0] + 10, viewW - tipW)), y];
+    };
     const trigger =
-      typeof output.tooltip === "object" && (output.tooltip as { trigger?: unknown }).trigger === "axis"
+      output.tooltip &&
+      typeof output.tooltip === "object" &&
+      (output.tooltip as { trigger?: unknown }).trigger === "axis"
         ? "axis"
         : "item";
     output.tooltip = {
       trigger,
-      confine: true,
+      appendToBody: true,
+      confine: false,
+      position: thumbTooltipPosition,
+      padding: [4, 7],
       backgroundColor: isDark ? "#232b3a" : "#ffffff",
       borderColor: isDark ? "#3a4258" : "#d8dce3",
-      textStyle: { color: isDark ? "#e8ebf0" : "#333a45" },
+      borderWidth: 1,
+      textStyle: { color: isDark ? "#e8ebf0" : "#333a45", fontSize: 11 },
+      extraCssText:
+        "max-width:200px;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.14);line-height:1.38;pointer-events:none;",
     };
-  } else {
-    output.tooltip = { trigger: "item", confine: true };
   }
 
   const ax = (axis: unknown): unknown => {
@@ -512,6 +540,39 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
   };
   if (Array.isArray(output.calendar)) output.calendar = output.calendar.map(normalizeCalendar);
   else if (output.calendar && typeof output.calendar === "object") output.calendar = normalizeCalendar(output.calendar);
+
+  // 平行坐标系（Parallel）：收紧四周边距、彻底隐藏刻度数字与顶名防裁切，保留完整悬停交互
+  if (output.parallel || Array.isArray(output.parallelAxis)) {
+    const par = asRecord(output.parallel) ?? {};
+    const hiddenLabel = { show: false, formatter: "", fontSize: 0, color: "rgba(0,0,0,0)" };
+    output.parallel = {
+      ...par,
+      left: 10,
+      right: 10,
+      top: 8,
+      bottom: 8,
+      parallelAxisDefault: {
+        ...(asRecord(par.parallelAxisDefault) ?? {}),
+        name: "",
+        axisLine: { lineStyle: { color: axisColor, width: 1 } },
+        axisTick: { show: false },
+        axisLabel: hiddenLabel,
+      },
+    };
+    if (Array.isArray(output.parallelAxis)) {
+      output.parallelAxis = output.parallelAxis.map((axis) => {
+        const rec = asRecord(axis);
+        if (!rec) return axis;
+        return {
+          ...rec,
+          name: "",
+          axisLine: { lineStyle: { color: axisColor, width: 1 } },
+          axisTick: { show: false },
+          axisLabel: hiddenLabel,
+        };
+      });
+    }
+  }
 
   // 全局文字统一主题色，画布上才可读
   if (!output.textStyle) output.textStyle = { color: textColor };
@@ -832,7 +893,11 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
         // 3D 系列（scatter3D 等）需要 echarts-gl 扩展，懒加载后同样
         // 能在卡片内渲染迷你 3D 视图。
         const needsGl = hasGlSeries(source);
-        const simplify = simplifyForThumb(source, theme);
+        const simplify = simplifyForThumb(
+          source,
+          theme,
+          () => containerRef.current?.getBoundingClientRect(),
+        );
         stripDenseLabels(simplify);
         await nextFrame();
         const echarts = await import("echarts");

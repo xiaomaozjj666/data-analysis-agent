@@ -515,9 +515,10 @@ describe("PlotlyThumb component", () => {
       },
       true,
     );
-    const skTrace = sankey.data[0] as { node: { label: string[] }; arrangement: string };
+    const skTrace = sankey.data[0] as { node: { label: string[] }; arrangement: string; textfont: { color: string } };
     expect(skTrace.arrangement).toBe("snap");
-    expect(skTrace.node.label).toEqual(["", "", "", "", "", ""]);
+    expect(skTrace.node.label).toEqual(["A", "B", "C", "D", "E", "F"]);
+    expect(skTrace.textfont.color).toBe("rgba(0,0,0,0)");
 
     const parcoords = simplifyPlotlyForThumb(
       {

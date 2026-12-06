@@ -178,7 +178,12 @@ describe("EChartThumb.simplifyForThumb", () => {
       false,
     );
     expect(option.tooltip).toEqual(
-      expect.objectContaining({ trigger: "axis", backgroundColor: "#ffffff" }),
+      expect.objectContaining({
+        trigger: "axis",
+        backgroundColor: "#ffffff",
+        appendToBody: true,
+        padding: [4, 7],
+      }),
     );
     expect((option.xAxis as Array<Record<string, unknown>>)[0].name).toBeUndefined();
   });

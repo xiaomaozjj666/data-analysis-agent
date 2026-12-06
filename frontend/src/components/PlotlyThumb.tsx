@@ -278,18 +278,18 @@ function simplifyNonDensityTraces(
       return copy;
     }
     if (record.type === "sankey") {
+      const node = asRecord(record.node);
+      const denseNodes = Boolean(node && Array.isArray(node.label) && node.label.length >= 6);
       const copy: Record<string, unknown> = {
         ...record,
         arrangement: "snap",
-        textfont: { ...(asRecord(record.textfont) ?? {}), size: 7, color: fontColor },
+        // 保留 node.label 原文以确保悬停仍能读出完整中文节点名；节点较多时将卡片静态文字置透明避免重叠
+        textfont: denseNodes
+          ? { size: 1, color: "rgba(0,0,0,0)" }
+          : { ...(asRecord(record.textfont) ?? {}), size: 7, color: fontColor },
       };
-      const node = asRecord(record.node);
       if (node) {
-        const nextNode: Record<string, unknown> = { ...node, pad: 6 };
-        if (Array.isArray(node.label) && node.label.length >= 6) {
-          nextNode.label = node.label.map(() => "");
-        }
-        copy.node = nextNode;
+        copy.node = { ...node, pad: 6 };
       }
       return copy;
     }
@@ -470,7 +470,8 @@ export function simplifyPlotlyForThumb(
   layout.hoverlabel = {
     bgcolor: theme.hoverBg,
     bordercolor: theme.grid,
-    font: { color: theme.hoverFont },
+    font: { color: theme.hoverFont, size: 10 },
+    namelength: 14,
   };
   // 覆盖全部子图轴（含多子图/SPLOM/K线双联图的 xaxis2/yaxis2…），统一去轴名并换肤。
   const axisKeys = Array.from(new Set([...Object.keys(layout).filter(isAxisKey), "xaxis", "yaxis", "zaxis"]));
