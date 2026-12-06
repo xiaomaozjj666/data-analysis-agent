@@ -215,6 +215,93 @@ describe("api", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("network down"))));
     await expect(api("/x")).rejects.toThrow("network down");
   });
+
+  it("retries > 0 时对网络层 TypeError 指数退避重试并在恢复后成功", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetchMock = vi.fn(() => {
+      calls += 1;
+      if (calls < 3) return Promise.reject(new TypeError("Failed to fetch"));
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true, attempt: calls }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = api<{ ok: boolean; attempt: number }>("/sessions", { retries: 2 });
+    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(800);
+    await expect(pending).resolves.toEqual({ ok: true, attempt: 3 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries > 0 时对内部超时重试；全部耗尽后抛出统一中文超时提示", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const assertion = expect(
+      api("/slow", { timeoutMs: 100, retries: 1 }),
+    ).rejects.toThrow("连接服务超时，请检查网络后重试。");
+    // 第 1 次超时 (100ms) → 退避 (400ms) → 第 2 次超时 (100ms)
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(100);
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("服务器已返回 ApiError（4xx/5xx）时即使启用 retries 也不重试", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ detail: "会话不存在" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api("/missing", { retries: 2 })).rejects.toMatchObject({
+      name: "ApiError",
+      status: 404,
+      message: "会话不存在",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("退避等待期间触发 AbortSignal 立即中断且不发起后续重试", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const fetchMock = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = api("/abort-during-backoff", { retries: 2, signal: controller.signal });
+    // 让第 1 次失败进入 400ms 退避等待
+    await vi.advanceTimersByTimeAsync(10);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("非法 retries（NaN / 负数）安全退化为仅请求一次", async () => {
+    const fetchMock = vi.fn(() => Promise.reject(new TypeError("offline")));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api("/x", { retries: Number.NaN })).rejects.toThrow("offline");
+    await expect(api("/x", { retries: -3 })).rejects.toThrow("offline");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("uploadWithProgress", () => {

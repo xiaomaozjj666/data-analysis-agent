@@ -1,6 +1,32 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  useAnalysisStore,
+  useAuthStore,
+  useBusyStore,
+  useChatStore,
+  useConfigStore,
+  useErrorStore,
+  useHistoryStore,
+  useKeyStore,
+  useReasoningStore,
+  useRetryStore,
+  useSessionStore,
+  useTimerStore,
+  useToolTraceStore,
+  useUIStore,
+} from "../../store/useAppStore";
+
+function resetStores() {
+  for (const store of [
+    useAnalysisStore, useAuthStore, useBusyStore, useChatStore, useConfigStore,
+    useErrorStore, useHistoryStore, useKeyStore, useReasoningStore, useRetryStore,
+    useSessionStore, useTimerStore, useToolTraceStore, useUIStore,
+  ] as { getInitialState: () => unknown; setState: (state: unknown, replace: true) => void }[]) {
+    store.setState(store.getInitialState(), true);
+  }
+}
 
 // App 渲染冒烟测试：鉴权引导 → 主壳（侧栏 + 空工作台）完整挂载。
 // 本轮把 App.tsx 的历史同步 / 会话操作 / 任务输入区 / Tab 导航拆分到
@@ -17,6 +43,7 @@ vi.mock("../../utils/api", async () => {
 // EmptyWorkspace 的 DotField 用 canvas 2d 画点阵，jsdom 无 canvas 实现
 // （getContext 返回 null），用 no-op 代理兜底。
 beforeEach(() => {
+  resetStores();
   // jsdom 无 IntersectionObserver：stub 为"立即可见"。
   // framer-motion 的 whileInView（EmptyWorkspace）与自研 useInView 均依赖。
   class IntersectionObserverStub {
@@ -59,6 +86,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetStores();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   apiMock.mockReset();
@@ -118,8 +146,8 @@ describe("App 渲染冒烟", () => {
     expect(
       screen.getByText((_content, el) => el?.tagName === "H2" && el.textContent === "从一份数据开始"),
     ).toBeInTheDocument();
-    // 历史列表拉取已被触发（鉴权通过后 fetchHistory）
-    expect(apiMock).toHaveBeenCalledWith("/api/sessions?limit=100");
+    // 历史列表拉取已被触发（鉴权通过后 fetchHistory，带移动网络抖动重试）
+    expect(apiMock).toHaveBeenCalledWith("/api/sessions?limit=100", { retries: 2 });
     expect(screen.getByText("未配置（可选）")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "模型设置" })).not.toBeInTheDocument();
 
@@ -205,10 +233,14 @@ describe("App 渲染冒烟", () => {
         await Promise.resolve();
       });
 
-      fireEvent.click(await screen.findByRole("button", { name: /历史会话/ }));
+      const sidebar = document.getElementById("app-sidebar");
+      expect(sidebar).not.toBeNull();
+      const sidebarQueries = within(sidebar!);
+      fireEvent.click(await sidebarQueries.findByRole("button", { name: /历史会话/ }));
       fireEvent.click(
-        await screen.findByRole("button", { name: /^经营简报核验/ }),
+        await sidebarQueries.findByRole("button", { name: /^经营简报核验/ }),
       );
+      expect(apiMock).toHaveBeenCalledWith("/api/sessions/seed-audit", { retries: 2 });
 
       expect(
         await screen.findByRole("tab", { name: "简报核验", selected: true }, { timeout: 10000 }),

@@ -76,4 +76,10 @@ describe("移动端响应式与布局防回归契约", () => {
     expect(schedulesCss).toMatch(/\.schedule-panel-backdrop\s*\{[^}]*height:\s*100dvh;[^}]*z-index:\s*260;/);
     expect(historyCss).toMatch(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?padding-right:\s*10px;/);
   });
+
+  it("手机抽屉（<=1024px）历史区取消 flex:1 挤压并由抽屉滚动 + 列表独立限高，防止矮屏列表被压成 0", () => {
+    expect(responsiveCss).toMatch(
+      /@media\s*\(max-width:\s*1024px\)\s*\{[\s\S]*?\.sidebar\s*\{\s*overflow-y:\s*auto;\s*\}[\s\S]*?\.history-section\.is-expanded\s*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*min-height:\s*0;[^}]*overflow:\s*visible;[^}]*\}[\s\S]*?\.history-scroll\s*\{[^}]*max-height:\s*40vh;[^}]*max-height:\s*40dvh;[^}]*\}/,
+    );
+  });
 });

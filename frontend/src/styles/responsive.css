@@ -391,5 +391,8 @@
     min-height: 0;
     overflow: visible;
   }
-  .history-scroll { max-height: 40dvh; }
+  .history-scroll {
+    max-height: 40vh;
+    max-height: 40dvh;
+  }
 }

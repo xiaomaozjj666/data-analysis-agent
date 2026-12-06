@@ -63,9 +63,27 @@ class ApiError extends Error {
   }
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise<T> {
   const { timeoutMs = 30000, signal: providedSignal, retries = 0, ...fetchOptions } = options;
-  const maxAttempts = Math.max(0, Math.floor(retries)) + 1;
+  const clampedRetries = Number.isFinite(retries) ? Math.min(5, Math.max(0, Math.floor(retries))) : 0;
+  const maxAttempts = clampedRetries + 1;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return await apiAttempt<T>(path, timeoutMs, providedSignal, fetchOptions);
@@ -81,8 +99,8 @@ async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise
         if (error.name === "TimeoutError") throw new Error("连接服务超时，请检查网络后重试。");
         throw error;
       }
-      // 指数退避：400ms / 800ms …；移动网络瞬时抖动常在 1 秒内恢复
-      await new Promise((resolve) => window.setTimeout(resolve, 400 * attempt));
+      // 指数退避：400ms / 800ms …；退避期间支持 AbortSignal 立即中断，避免取消后幽灵重试
+      await sleepWithAbort(400 * attempt, providedSignal);
     }
   }
   // 理论不可达：循环最后一轮要么 return 要么 throw
