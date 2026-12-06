@@ -79,6 +79,20 @@ def _kill_process(proc: subprocess.Popen[bytes]) -> None:
 
 _QUOTED_TOKEN_RE = re.compile(r"['\"]([^'\"]+)['\"]")
 _COLUMN_MISS_HINTS = ("not in index", "不存在", "no such column", "unknown column", "missing")
+_NUMERIC_CAST_HINTS = (
+    "could not convert",
+    "cannot convert",
+    "invalid literal",
+    "unsupported operand",
+    "can only concatenate",
+    "cannot convert float nan",
+    "non-finite",
+    "na",
+    "nan",
+    "numeric",
+    "float",
+    "int",
+)
 
 
 def _extract_missing_key(exc_name: str, message: str) -> str:
@@ -87,6 +101,50 @@ def _extract_missing_key(exc_name: str, message: str) -> str:
         return stripped[1:-1]
     match = _QUOTED_TOKEN_RE.search(stripped)
     return match.group(1) if match else stripped
+
+
+def _build_sandbox_fix_hint(
+    exc_name: str,
+    raw_message: str,
+    *,
+    is_col_miss: bool,
+    cols: list[str],
+    matches: list[str],
+    missing_key: str,
+) -> str:
+    """Return a concise, deterministic ``Fix: ...`` remediation directive for the LLM."""
+    lower = raw_message.lower()
+    if is_col_miss:
+        if matches:
+            return f"Fix: replace '{missing_key}' with '{matches[0]}' (closest column matches: {matches})."
+        if cols:
+            return f"Fix: use an existing column from {cols[:10]} (verify exact spelling via df.columns)."
+        return "Fix: guard missing keys with .get() or inspect df.columns before indexing."
+    if exc_name == "ZeroDivisionError":
+        return (
+            "Fix: guard zero/null denominators using np.where(denom != 0, num / denom, np.nan) "
+            "or denom.replace(0, np.nan)."
+        )
+    if exc_name in {"TypeError", "ValueError"} and any(hint in lower for hint in _NUMERIC_CAST_HINTS):
+        return (
+            "Fix: safely cast values with pd.to_numeric(series, errors='coerce').dropna() "
+            "(or .fillna(0)) before numeric operations."
+        )
+    if exc_name == "IndexError":
+        return "Fix: check len(df) > 0 and sequence bounds before positional .iloc[...] indexing."
+    if exc_name == "AttributeError":
+        return "Fix: verify the object type (DataFrame vs Series vs scalar) and avoid private/underscore attributes."
+    if exc_name in {"ImportError", "ModuleNotFoundError"}:
+        return (
+            "Fix: use pre-imported df/pd/np or allowed modules "
+            "(math, statistics, datetime, re, json, collections, itertools, functools, scipy, sklearn, statsmodels)."
+        )
+    if exc_name == "SyntaxError":
+        return "Fix: correct the Python syntax at the indicated line and assign the final output to 'result'."
+    return (
+        "Fix: inspect df.dtypes and missing values (df.isna().sum()), handle nulls explicitly, "
+        "and assign a compact output to 'result'."
+    )
 
 
 def _raise_child_error(
@@ -108,6 +166,8 @@ def _raise_child_error(
         name == "ValueError" and any(hint in raw_message.lower() for hint in _COLUMN_MISS_HINTS)
     )
     cols = [str(col) for col in (available_columns or [])]
+    missing_key = ""
+    matches: list[str] = []
     if is_col_miss and cols:
         missing_key = _extract_missing_key(name, raw_message)
         matches = (
@@ -116,6 +176,17 @@ def _raise_child_error(
         if matches:
             parts.append(f"相近列名建议: {matches}")
         parts.append(f"可用列前 20 个: {cols[:20]}")
+
+    parts.append(
+        _build_sandbox_fix_hint(
+            name,
+            raw_message,
+            is_col_miss=is_col_miss,
+            cols=cols,
+            matches=matches,
+            missing_key=missing_key,
+        )
+    )
 
     enriched = "；".join(parts)
     exc_type = _CHILD_EXCEPTIONS.get(name, RuntimeError)
@@ -265,11 +336,15 @@ def _execute_in_subprocess(code: str, frame: Any) -> dict[str, Any]:
             raise MemoryError(
                 f"代码执行内存超过 {_SANDBOX_MEMORY_LIMIT_MB}MB 限制。"
                 "请减少数据量或避免一次性创建大数组（如用分块处理替代全量复制）。"
+                " Fix: aggregate or sample df first (e.g., df.groupby(...).agg(...)) "
+                "and avoid materializing full Cartesian products."
             )
         if timed_out or proc.returncode is None:
             raise TimeoutError(
                 f"代码执行超过 {_SANDBOX_TIMEOUT_SECONDS:g} 秒被熔断。"
                 "请减少数据量或简化计算（如先聚合再循环）。"
+                " Fix: replace Python row loops with vectorized pandas/numpy operations "
+                "or pre-aggregate df before computing."
             )
         if not out_path.is_file():
             stderr = (proc.stderr.read() if proc.stderr else b"").decode("utf-8", "replace")

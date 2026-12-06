@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pandas as pd
 
@@ -33,6 +35,8 @@ from data_agent.workspace import (
     DataWorkspace,
     _atomic_write_text,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _build_echarts_option(
@@ -115,7 +119,13 @@ def _build_echarts_option(
         return _echarts_sunburst(
             df, path_columns=path_columns or [], values=values, title=title, is_treemap=True
         )
-    raise ValueError(f"ECharts 引擎暂不支持图表类型：{chart_type}")
+    from data_agent.tools._charts.constants import _CHART_TYPE_LABELS_ZH
+
+    valid_types = ", ".join(sorted(_CHART_TYPE_LABELS_ZH))
+    raise ValueError(
+        f"ECharts 引擎暂不支持图表类型：{chart_type} "
+        f"Fix: choose chart_type from [{valid_types}] or pass chart_type='auto'."
+    )
 
 
 def _embed_option_for_html(
@@ -386,6 +396,20 @@ def _render_echarts(
         extra_script_src=extra_script_src,
         data_table=data_table,
     )
+    from data_agent.tools._charts.html_check import check_chart_html
+
+    allowed_hosts: list[str] = []
+    for candidate in (relative_script, extra_script_src):
+        if candidate and candidate.startswith(("http://", "https://")):
+            host = urlparse(candidate).hostname
+            if host:
+                allowed_hosts.append(host)
+    html_findings = check_chart_html(
+        html_content, allow_external_hosts=tuple(dict.fromkeys(allowed_hosts))
+    )
+    if html_findings:
+        summary = "; ".join(f"[{f.severity}:{f.rule_id}] {f.message}" for f in html_findings)
+        _LOGGER.warning("ECharts HTML self-check flagged %s.html: %s", stem, summary)
     html_path, json_path = _write_echarts_artifacts(
         workspace,
         stem=stem,
@@ -406,6 +430,7 @@ def _render_echarts(
         density_view=density_view,
         sampling_info=sampling_info,
         export_png=export_png,
+        html_check_findings=html_findings,
     )
 
 
@@ -422,6 +447,7 @@ def _echarts_response(
     density_view: DensityView | None,
     sampling_info: dict[str, Any] | None,
     export_png: bool,
+    html_check_findings: list[Any] | None = None,
 ) -> dict[str, Any]:
     """组装与 Plotly 分支同结构的 response dict（键顺序与拆分前一致）。"""
     result = {
@@ -462,6 +488,16 @@ def _echarts_response(
         }
     if sampling_info is not None:
         result["sampling"] = sampling_info
+    if html_check_findings:
+        result["html_check_warnings"] = [
+            {
+                "rule_id": item.rule_id,
+                "severity": item.severity,
+                "message": item.message,
+                "fix": item.fix,
+            }
+            for item in html_check_findings
+        ]
     if export_png:
         # ECharts 的服务端 PNG 需要 Node + 无头浏览器渲染 canvas，本项目的
         # 服务端只有 kaleido（Plotly 专用）。此前 export_png 在这条分支上被

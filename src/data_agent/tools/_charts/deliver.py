@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
@@ -36,8 +37,11 @@ from .._plotly_render import (
     scatter3d_data_summary,
 )
 from ..density_plotly import density_interpretation
+from .html_check import HtmlCheckFinding, check_chart_html
 from .interpret import _plotly_auto_interpret
 from .validate import _ensure_plotly_fig_has_data
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -49,6 +53,7 @@ class ChartArtifacts:
     fig_json_text: str
     sampling_info: dict[str, Any] | None
     data_summary: dict[str, Any] | None
+    html_check_findings: tuple[HtmlCheckFinding, ...] = ()
 
 
 def dispatch_echarts(workspace: DataWorkspace, spec: Any) -> str:
@@ -116,7 +121,7 @@ def finalize_plotly_artifacts(fig: Any, spec: Any, workspace: DataWorkspace) -> 
             color=spec.color,
             sampled=sampling_info is not None,
         )
-    _write_html_artifact(
+    html_findings = _write_html_artifact(
         spec=spec,
         html_fig=html_fig,
         html_path=html_path,
@@ -137,6 +142,7 @@ def finalize_plotly_artifacts(fig: Any, spec: Any, workspace: DataWorkspace) -> 
         fig_json_text=fig_json_text,
         sampling_info=sampling_info,
         data_summary=data_summary,
+        html_check_findings=tuple(html_findings),
     )
 
 
@@ -223,6 +229,15 @@ def _downsample_for_embed(
     return html_fig, sampling_info, sampling_note("plotly", original_pts, embedded_pts)
 
 
+def _audit_rendered_html(html_text: str, html_path: Path) -> list[HtmlCheckFinding]:
+    """对落盘 HTML 执行零依赖静态自检，仅打非阻塞警告日志。"""
+    findings = check_chart_html(html_text)
+    if findings:
+        summary = "; ".join(f"[{f.severity}:{f.rule_id}] {f.message}" for f in findings)
+        _LOGGER.warning("Chart HTML self-check flagged %s: %s", html_path.name, summary)
+    return findings
+
+
 def _write_html_artifact(
     *,
     spec: Any,
@@ -231,7 +246,7 @@ def _write_html_artifact(
     relative_script: str | None,
     interpretation: str,
     data_summary: dict[str, Any] | None,
-) -> None:
+) -> list[HtmlCheckFinding]:
     """按共享 Plotly bundle / 内联离线两种方式原子写入 HTML。"""
     data_table = render_data_table_html(data_summary)
     interpretation_block = ""
@@ -273,26 +288,27 @@ def _write_html_artifact(
             div = div[:close_idx].replace("</script>", "<\\/script>") + div[close_idx:]
         # 原子写：进程被 kill / 磁盘满时不会留下半截 HTML 让预览 iframe
         # 加载到损坏页面。tmp + os.replace 对同目录文件是原子的。
-        _atomic_write_text(
-            html_path,
-            _render_plotly_html(
-                title=escape(spec.display_title),
-                script_src=relative_script,
-                div=div,
-                interpretation_block=interpretation_block,
-                data_table=data_table,
-                dark_script=_PLOTLY_DARK_MODE_SCRIPT,
-            ),
+        rendered_html = _render_plotly_html(
+            title=escape(spec.display_title),
+            script_src=relative_script,
+            div=div,
+            interpretation_block=interpretation_block,
+            data_table=data_table,
+            dark_script=_PLOTLY_DARK_MODE_SCRIPT,
         )
-        return
+        findings = _audit_rendered_html(rendered_html, html_path)
+        _atomic_write_text(html_path, rendered_html)
+        return findings
     # 内联 Plotly 的离线分支同样走 tmp + replace：进程中断时不会
     # 留下半截 HTML 让预览 iframe 加载到损坏页面。write_html 直接
     # 产出完整文档，数据表在 </body> 前补入（与共享模板同一段 HTML）。
     temp_html = html_path.with_name(html_path.name + ".tmp")
     try:
         html_fig.write_html(temp_html, include_plotlyjs=True, full_html=True)
-        inline_html = temp_html.read_text(encoding="utf-8")
-        _atomic_write_text(html_path, append_html_body_block(inline_html, data_table))
+        inline_html = append_html_body_block(temp_html.read_text(encoding="utf-8"), data_table)
+        findings = _audit_rendered_html(inline_html, html_path)
+        _atomic_write_text(html_path, inline_html)
+        return findings
     finally:
         temp_html.unlink(missing_ok=True)
 
@@ -359,6 +375,16 @@ def build_response(
             response["stat_aggregation"]["bins"] = int(spec.stat_agg.get("bins", 0))
     if spec.auto_color_applied and spec.color:
         response["auto_color"] = spec.color
+    if artifacts.html_check_findings:
+        response["html_check_warnings"] = [
+            {
+                "rule_id": item.rule_id,
+                "severity": item.severity,
+                "message": item.message,
+                "fix": item.fix,
+            }
+            for item in artifacts.html_check_findings
+        ]
     if spec.export_png:
         _export_png(workspace, spec, fig, response)
     return response

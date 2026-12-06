@@ -17,6 +17,7 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -28,6 +29,57 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "docs" / "screenshots"
 VIEWPORT = {"width": 1440, "height": 960}
+
+#: Deterministic animation/transition freeze stylesheet injected before screenshots
+#: so CountUp numbers, hover fades, and panel springs never capture mid-animation.
+FREEZE_TRANSITIONS_CSS = """
+*, *::before, *::after {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+  caret-color: transparent !important;
+}
+""".strip()
+
+
+def _resolve_node_path() -> str:
+    """Resolve NODE_PATH including global npm root so Node @playwright/test loads reliably."""
+    paths: list[str] = []
+    existing = os.environ.get("NODE_PATH", "")
+    if existing:
+        paths.extend(p for p in existing.split(os.pathsep) if p)
+    frontend_nm = REPO / "frontend" / "node_modules"
+    if frontend_nm.is_dir():
+        paths.append(str(frontend_nm))
+    npm_cmd = shutil.which("npm") or shutil.which("npm.cmd")
+    if npm_cmd:
+        try:
+            proc = subprocess.run(
+                [npm_cmd, "root", "-g"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            global_root = proc.stdout.strip()
+            if global_root and Path(global_root).is_dir():
+                paths.append(global_root)
+        except Exception:  # noqa: BLE001
+            pass
+    return os.pathsep.join(dict.fromkeys(paths))
+
+
+def freeze_page_for_screenshot(page) -> None:
+    """Apply deterministic reduced-motion + zero-transition freeze to a Python Playwright page."""
+    page.emulate_media(reduced_motion="reduce")
+    page.add_style_tag(content=FREEZE_TRANSITIONS_CSS)
+    page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
+    page.evaluate(
+        "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+    )
 
 
 def read_token() -> str:
@@ -165,6 +217,31 @@ const OUT = {str(OUT)!r};
 const TOKEN = {token!r};
 const BIG_ID = {big_id!r};
 const SALES_ID = {sales_id!r};
+const FREEZE_CSS = {FREEZE_TRANSITIONS_CSS!r};
+
+async function installDeterministicFreeze(page) {{
+  await page.emulateMedia({{ reducedMotion: "reduce" }});
+  await page.addInitScript((css) => {{
+    const inject = () => {{
+      if (document.getElementById("__daa_freeze_css")) return;
+      const el = document.createElement("style");
+      el.id = "__daa_freeze_css";
+      el.textContent = css;
+      (document.head || document.documentElement).appendChild(el);
+    }};
+    if (document.readyState === "loading") {{
+      document.addEventListener("DOMContentLoaded", inject, {{ once: true }});
+    }} else {{
+      inject();
+    }}
+  }}, FREEZE_CSS);
+}}
+
+async function settleBeforeShot(page) {{
+  await page.addStyleTag({{ content: FREEZE_CSS }}).catch(() => {{}});
+  await page.evaluate(() => (document.fonts ? document.fonts.ready : Promise.resolve()));
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}}
 
 async function openSessionByTitle(page, title) {{
   const item = page.locator("aside").getByText(title, {{ exact: false }}).first();
@@ -200,6 +277,7 @@ async function clickTab(page, label) {{
     reducedMotion: "reduce",
   }});
   const page = await ctx.newPage();
+  await installDeterministicFreeze(page);
   await page.goto(APP, {{ waitUntil: "domcontentloaded" }});
   await page.evaluate((t) => {{
     if (t) localStorage.setItem("data-desk-access-token", t);
@@ -208,6 +286,7 @@ async function clickTab(page, label) {{
   }}, TOKEN);
   await page.reload({{ waitUntil: "networkidle" }});
   await page.waitForTimeout(1800);
+  await settleBeforeShot(page);
 
   // 1) 起始页（浅色）
   await page.screenshot({{ path: path.join(OUT, "start-light.png") }});
@@ -222,6 +301,7 @@ async function clickTab(page, label) {{
     window.scrollTo(0, 340);
   }});
   await page.waitForTimeout(1800);
+  await settleBeforeShot(page);
   await page.screenshot({{ path: path.join(OUT, "overview-light.png") }});
   console.log("wrote overview-light.png");
   await page.evaluate(() => {{
@@ -233,16 +313,19 @@ async function clickTab(page, label) {{
   // 3) 数据预览表格
   await clickTab(page, "数据");
   await page.waitForTimeout(1200);
+  await settleBeforeShot(page);
   await page.screenshot({{ path: path.join(OUT, "data-preview.png") }});
   console.log("wrote data-preview.png");
 
   // 4) 产物中心（高视口保证全部懒加载图表缩略图渲染完成）
   const tall = await browser.newPage({{ viewport: {{ width: 1440, height: 1560 }}, reducedMotion: "reduce" }});
+  await installDeterministicFreeze(tall);
   await tall.goto(APP, {{ waitUntil: "networkidle" }});
   await tall.waitForTimeout(1500);
   await openSessionByTitle(tall, "20万行密度视图");
   await clickTab(tall, "产物");
   await tall.waitForTimeout(4500);
+  await settleBeforeShot(tall);
   await tall.screenshot({{ path: path.join(OUT, "artifacts-light.png") }});
   console.log("wrote artifacts-light.png");
 
@@ -256,6 +339,7 @@ async function clickTab(page, label) {{
   await tall.waitForTimeout(4800);
   await tall.setViewportSize({{ width: 1440, height: 960 }});
   await tall.waitForTimeout(800);
+  await settleBeforeShot(tall);
   await tall.screenshot({{ path: path.join(OUT, "preview-light.png") }});
   console.log("wrote preview-light.png");
   await tall.close();
@@ -269,6 +353,7 @@ async function clickTab(page, label) {{
     await runAuditBtn.click();
     await page.waitForTimeout(2200);
   }}
+  await settleBeforeShot(page);
   await page.screenshot({{ path: path.join(OUT, "sales-audit-light.png") }});
   console.log("wrote sales-audit-light.png");
 
@@ -286,6 +371,7 @@ async function clickTab(page, label) {{
     window.scrollTo(0, 340);
   }});
   await page.waitForTimeout(1500);
+  await settleBeforeShot(page);
   await page.screenshot({{ path: path.join(OUT, "overview-dark.png") }});
   console.log("wrote overview-dark.png");
 
@@ -295,7 +381,11 @@ async function clickTab(page, label) {{
   process.exit(1);
 }});
 """
-    subprocess.run(["node", "-e", script], check=True)
+    env = os.environ.copy()
+    node_path = _resolve_node_path()
+    if node_path:
+        env["NODE_PATH"] = node_path
+    subprocess.run(["node", "-e", script], env=env, check=True)
 
 
 def main() -> int:

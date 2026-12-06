@@ -47,11 +47,11 @@
   --accent-solid: #111113;
   --accent-solid-hover: #27272a;
 
-  /* 语义状态色：仅用于真实核验与系统信号 */
-  --success-fg: #15803d;
+  /* 语义状态色：仅用于真实核验与系统信号（全表面含语义浅底均 ≥4.5:1 WCAG AA） */
+  --success-fg: #166534;
   --success-subtle: #effaf3;
-  --attention-fg: #a16207;
-  --danger-fg: #dc2626;
+  --attention-fg: #854d0e;
+  --danger-fg: #b91c1c;
   --danger-subtle: #fef2f2;
   --danger-border: #fecaca;
 

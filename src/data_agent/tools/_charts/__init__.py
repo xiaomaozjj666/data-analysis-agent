@@ -13,6 +13,7 @@
 - ``title``: 标题清理与文件名生成。
 - ``interpret``: Plotly 分支白话解读。
 - ``stat``: 大数据统计图服务端聚合（直方图分箱、箱线图五数概括）。
+- ``html_check``: 零第三方依赖的独立图表 HTML 自检门禁（完整性/离线安全/可访问性/CJK 标题宽度预算）。
 
 ``create_visualization`` 的编排实现另拆在三个模块，由 ``_tools_charts`` 直接
 导入（不经本 ``__init__`` 重新导出，避免为纯辅助函数的导入方引入 plotly 依赖）：
@@ -40,6 +41,16 @@ from .constants import (
     _SAMPLE_COUNT_COLUMN,
     STAT_AGG_THRESHOLD,
     VIOLIN_SAMPLE_ROWS,
+)
+from .html_check import (
+    DEFAULT_TITLE_MAX_WIDTH_EM,
+    HTML_CHECK_RULE_COUNT,
+    HTML_CHECK_RULE_GROUP_COUNTS,
+    HTML_CHECK_RULE_GROUPS,
+    HtmlCheckFinding,
+    check_chart_html,
+    estimate_visual_width_em,
+    should_block_chart,
 )
 from .infer import _infer_chart_type
 from .interpret import (
@@ -75,6 +86,11 @@ from .validate import (
 )
 
 __all__ = [
+    "DEFAULT_TITLE_MAX_WIDTH_EM",
+    "HTML_CHECK_RULE_COUNT",
+    "HTML_CHECK_RULE_GROUPS",
+    "HTML_CHECK_RULE_GROUP_COUNTS",
+    "HtmlCheckFinding",
     "STAT_AGG_THRESHOLD",
     "VIOLIN_SAMPLE_ROWS",
     "_BOOLEAN_VALUE_LABELS",
@@ -115,4 +131,7 @@ __all__ = [
     "_stat_tick_format",
     "_trace_axis_values",
     "_validate_chart_semantics",
+    "check_chart_html",
+    "estimate_visual_width_em",
+    "should_block_chart",
 ]
