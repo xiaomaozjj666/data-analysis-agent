@@ -393,6 +393,7 @@ export function simplifyPlotlyForThumb(
   // gl 画布背景色需重渲染，卡片内没有该修复链）；卡片点击本来就是
   // 打开完整交互图。dragmode=false 禁用拖拽缩放层。
   layout.dragmode = false;
+  layout.hovermode = false;
   delete layout.height;
   delete layout.width;
   // 图内按钮（"主体尺度/全量视图"、"显示抽样原始点/只看密度图"）在 209×131 的
