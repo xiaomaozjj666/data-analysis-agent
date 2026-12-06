@@ -325,6 +325,20 @@ def get_session(session_id: str) -> dict[str, Any]:
     return _session_payload(session_id, api.registry.get(session_id))
 
 
+@router.get("/api/sessions/{session_id}/schema-graph")
+def get_session_schema_graph(session_id: str) -> dict[str, Any]:
+    """返回会话的多表 Schema / 外键 / 血缘 / 指标语义图（只读）。"""
+    from data_agent import api
+
+    record = api.registry.get(session_id)
+    graph = record.workspace.schema_graph()
+    return {
+        "session_id": session_id,
+        "graph": graph.to_dict(),
+        "summary": graph.render_prompt_summary(),
+    }
+
+
 class CommentRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     author: str = Field(default="", max_length=40)

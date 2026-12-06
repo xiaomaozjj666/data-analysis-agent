@@ -16,6 +16,7 @@ from langchain.agents.middleware import wrap_tool_call
 from langchain_core.messages import ToolMessage
 
 from data_agent.models import AnalysisPlan, PlanStep
+from data_agent.tool_compress import compress_tool_output
 
 # ---------------------------------------------------------------------------
 # 命名常量：消除散落在各节点中的魔法数字
@@ -43,6 +44,9 @@ _FORMAT_ERROR_DISPLAY_MAX_CHARS = 3_000
 #: 但消息历史里的 ToolMessage 原文才是 token 大头：一次 groupby 500 行的
 #: JSON 可达数十 KB，且会在同一步的每轮 LLM 调用中重复发送。
 _TOOL_MESSAGE_MAX_CHARS = 12_000
+
+#: 规划提示词中多表 Schema / FK / 血缘 / 指标语义图谱摘要的最大字符数。
+_SCHEMA_GRAPH_PROMPT_MAX_CHARS = 1_800
 
 # ---------------------------------------------------------------------------
 # 国际化提示词：PROMPTS 按 language 索引，zh 为默认回退。
@@ -567,23 +571,33 @@ def _query_allows_format_repair(query: str) -> bool:
     return not _any_pattern_match(_FORMAT_REPAIR_BLOCKERS, query)
 
 
+def _append_schema_graph_context(prompt: str, summary: str) -> str:
+    """在规划提示词末尾追加受 DATA_FENCE 隔离的图谱摘要；空摘要原样返回（零开销）。"""
+    cleaned = (summary or "").strip()
+    if not cleaned:
+        return prompt
+    return f'{prompt}\n\n<DATA_FENCE name="schema_graph">\n{cleaned}\n</DATA_FENCE>'
+
+
 def _truncate_tool_message(message: Any) -> Any:
-    """把超长的工具输出截断到 _TOOL_MESSAGE_MAX_CHARS 再进入消息历史。
+    """把超长的工具输出做结构感知压缩并限制在 _TOOL_MESSAGE_MAX_CHARS 内再进入消息历史。
 
     ReAct 循环内每轮 LLM 调用都会重发本步已累积的全部 ToolMessage，
     单条超大输出（如高基数 groupby 的 JSON）会让 token 成本和延迟随
-    轮次翻倍。截断后附上引导文案，让模型下一轮用更精确的参数缩小
-    结果集，而不是盲目重试。非 ToolMessage（如 Command）或非字符串
-    content 原样放行。
+    轮次翻倍。优先保留 JSON 结构（schema/统计量/首尾与异常行）、折叠
+    重复日志并原样保留错误/警告行，压缩后附上引导文案。非 ToolMessage
+    或非字符串 content、以及预算内的短输出原样放行。
     """
     if isinstance(message, ToolMessage) and isinstance(message.content, str):
         content = message.content
         if len(content) > _TOOL_MESSAGE_MAX_CHARS:
+            body_budget = max(_TOOL_MESSAGE_MAX_CHARS - 180, 120)
+            compressed = compress_tool_output(content, max_chars=body_budget)
             message.content = (
-                content[:_TOOL_MESSAGE_MAX_CHARS]
-                + f"\n…（工具输出过长，已截断至 {_TOOL_MESSAGE_MAX_CHARS} 字符，"
-                f"原文共 {len(content)} 字符。如需完整数据，请用更精确的参数"
-                "（如 columns/top_n/limit）缩小结果范围后重试。）"
+                compressed.text
+                + f"\n…（工具输出过长，已截断并结构压缩至 {compressed.compressed_chars} 字符"
+                f"（策略：{compressed.strategy}，原文共 {compressed.original_chars} 字符）。"
+                "如需完整数据，请用更精确的参数（如 columns/top_n/limit）缩小结果范围后重试。）"
             )
     return message
 

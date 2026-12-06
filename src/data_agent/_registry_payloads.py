@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage
 
 from data_agent.serialization import to_jsonable
+from data_agent.tool_compress import compress_tool_output
 
 logger = logging.getLogger(__name__)
 
@@ -428,7 +429,11 @@ _HISTORY_MESSAGE_MAX_CHARS = 2_000
 def _trim_history_content(content: str) -> str:
     if len(content) <= _HISTORY_MESSAGE_MAX_CHARS:
         return content
-    return content[:_HISTORY_MESSAGE_MAX_CHARS] + "\n…（历史消息过长，已截断）"
+    footer = "\n…（历史消息过长，已截断）"
+    compressed = compress_tool_output(
+        content, max_chars=max(_HISTORY_MESSAGE_MAX_CHARS - len(footer), 64)
+    )
+    return compressed.text + footer
 
 
 def _history(record: SessionRecord) -> list[HumanMessage | AIMessage]:

@@ -23,6 +23,7 @@ from data_agent.prompts import (
     _query_allows_format_repair,
 )
 from data_agent.recipe import collect_tool_calls
+from data_agent.tool_compress import compress_tool_output
 
 if TYPE_CHECKING:
     from data_agent.agent import DataAnalysisAgent
@@ -50,7 +51,9 @@ def _tool_trace(messages: list[BaseMessage]) -> list[dict[str, str]]:
                 {
                     "type": "tool_result",
                     "name": message.name or "tool",
-                    "detail": _message_text(message)[:_TRACE_DETAIL_MAX_CHARS],
+                    "detail": compress_tool_output(
+                        _message_text(message), max_chars=_TRACE_DETAIL_MAX_CHARS
+                    ).text,
                 }
             )
     return trace

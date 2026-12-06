@@ -25,9 +25,10 @@ import re
 import shutil
 import threading
 from collections import OrderedDict
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import numpy as np
@@ -51,6 +52,10 @@ from data_agent._workspace_bundles import (
 from data_agent.privacy import mask_cell, mask_sample_records
 from data_agent.serialization import to_jsonable
 from data_agent.sqlite_source import SQLITE_EXTENSIONS, read_default_table
+
+if TYPE_CHECKING:
+    from data_agent.metrics import MetricDefinition
+    from data_agent.schema_graph import SchemaGraph
 
 logger = logging.getLogger(__name__)
 
@@ -1115,6 +1120,103 @@ class DataWorkspace:
             self._profile_cache.popitem(last=False)
         self._profile_cache[cache_key] = result
         return result
+
+    def schema_graph(
+        self,
+        *,
+        metrics: Sequence[MetricDefinition] | None = None,
+        include_additional_sources: bool = True,
+        max_additional_tables: int = 8,
+        max_source_bytes: int = 10 * 1024 * 1024,
+    ) -> SchemaGraph:
+        """构建只读的多表 Schema / 外键 / 血缘 / 指标语义图，不修改工作区状态。"""
+        from data_agent.audit_lineage import load_lineage
+        from data_agent.metrics import load_metrics_for_workspace
+        from data_agent.schema_graph import build_schema_graph
+        from data_agent.sql_guard import quote_identifier
+        from data_agent.sqlite_source import connect_readonly, list_tables
+
+        tables: dict[str, pd.DataFrame] = {}
+        lineage_entries: list[dict[str, Any] | tuple[str, str, str]] = []
+        active_name = self.source_path.stem if self.source_path else "active"
+        sqlite_loaded_tables = False
+
+        if (
+            include_additional_sources
+            and self.source_path is not None
+            and self.source_path.suffix.lower() in SQLITE_EXTENSIONS
+            and self.source_path.is_file()
+        ):
+            try:
+                conn = connect_readonly(self.source_path)
+                try:
+                    db_tables = list_tables(conn)[: max(1, max_additional_tables)]
+                    if len(db_tables) >= 2:
+                        for tname in db_tables:
+                            tables[tname] = pd.read_sql_query(
+                                f"SELECT * FROM {quote_identifier(tname)} LIMIT 5000",
+                                conn,
+                            )
+                        active_name = db_tables[0]
+                        sqlite_loaded_tables = True
+                finally:
+                    conn.close()
+            except Exception:
+                sqlite_loaded_tables = False
+
+        if not sqlite_loaded_tables and self._df is not None:
+            tables[active_name] = self._df
+
+        if include_additional_sources:
+            tabular_exts = {".csv", ".tsv", ".xlsx", ".xls", ".json", ".jsonl", ".parquet"}
+            source_resolved = self.source_path.resolve() if self.source_path else None
+
+            def _try_add_file(path: Path, *, is_candidate: bool) -> bool:
+                if len(tables) >= max_additional_tables + 1:
+                    return False
+                if not path.is_file() or path.suffix.lower() not in tabular_exts:
+                    return True
+                if not is_candidate and source_resolved is not None and path.resolve() == source_resolved:
+                    return True
+                try:
+                    if path.stat().st_size > max_source_bytes:
+                        return True
+                    frame, _ = self._read_table(path)
+                except Exception:
+                    return True
+                table_key = path.stem if path.stem not in tables else path.name
+                tables[table_key] = frame
+                if is_candidate and active_name in tables and active_name != table_key:
+                    lineage_entries.append((active_name, table_key, "derived_from"))
+                return True
+
+            input_files = sorted(self.input_dir.iterdir()) if self.input_dir.is_dir() else []
+            for path in input_files:
+                if not _try_add_file(path, is_candidate=False):
+                    break
+            for cand_name in list(self._candidate_datasets):
+                if not _try_add_file(self.artifacts_dir / Path(cand_name).name, is_candidate=True):
+                    break
+
+        try:
+            audit_lin = load_lineage(self.root)
+        except (ValueError, OSError):
+            audit_lin = None
+        if audit_lin is not None and active_name in tables:
+            lineage_entries.append({**audit_lin, "target": active_name})
+
+        resolved_metrics = metrics
+        if resolved_metrics is None:
+            try:
+                resolved_metrics = load_metrics_for_workspace(self.root)
+            except (ValueError, OSError):
+                resolved_metrics = []
+
+        return build_schema_graph(
+            tables,
+            metrics=resolved_metrics,
+            lineage=lineage_entries or None,
+        )
 
     @property
     def source_row_count(self) -> int:

@@ -10,7 +10,13 @@ from data_agent.memory import render_memory_context
 from data_agent.metrics import load_metrics_for_workspace, render_metric_context
 from data_agent.models import AnalysisPlan
 from data_agent.nodes.state import WorkflowState
-from data_agent.prompts import _PLAN_PROFILE_MAX_CHARS, _apply_query_constraints, _fallback_plan
+from data_agent.prompts import (
+    _PLAN_PROFILE_MAX_CHARS,
+    _SCHEMA_GRAPH_PROMPT_MAX_CHARS,
+    _append_schema_graph_context,
+    _apply_query_constraints,
+    _fallback_plan,
+)
 
 if TYPE_CHECKING:
     from data_agent.agent import DataAnalysisAgent
@@ -55,9 +61,8 @@ def plan_analysis(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, A
     )[:_PLAN_PROFILE_MAX_CHARS]
     # 已登记的指标口径优先注入，避免模型现场发明同名指标的定义（跨会话漂移）。
     # 没有定义文件时返回空串，提示词与既有行为一致。
-    metric_context = render_metric_context(
-        state["query"], load_metrics_for_workspace(agent.workspace.root)
-    )
+    loaded_metrics = load_metrics_for_workspace(agent.workspace.root)
+    metric_context = render_metric_context(state["query"], loaded_metrics)
     # 跨会话记忆：历史会话沉淀的口径教训与用户偏好（claude-mem 式注入）。
     # 记忆存全局 runs_dir（跨会话共享），渲染有界并明确「非当前指令」。
     memory_context = render_memory_context(agent.settings.runs_dir)
@@ -67,6 +72,17 @@ def plan_analysis(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, A
         metric_context=metric_context,
         memory_context=memory_context,
     )
+    # 多表 Schema / 外键 / 血缘 / 指标语义图：单表且无指标/血缘时返回空串，零提示词开销。
+    schema_graph_fn = getattr(agent.workspace, "schema_graph", None)
+    if callable(schema_graph_fn):
+        try:
+            graph = schema_graph_fn(metrics=loaded_metrics)
+            prompt = _append_schema_graph_context(
+                prompt,
+                graph.render_prompt_summary(max_chars=_SCHEMA_GRAPH_PROMPT_MAX_CHARS),
+            )
+        except Exception:
+            logger.debug("Schema graph summary skipped during planning", exc_info=True)
     plan_source = "model"
     try:
         plan = agent.planner.invoke(prompt, config=agent._invoke_config())

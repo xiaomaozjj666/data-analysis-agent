@@ -36,6 +36,7 @@ from data_agent.sandbox_runtime import (
     _validate_code,
 )
 from data_agent.serialization import json_text
+from data_agent.tool_compress import compress_tool_output
 from data_agent.workspace import DataWorkspace
 
 # 测试通过 monkeypatch 本模块上的这两个常量控制超时/内存。
@@ -355,9 +356,11 @@ def _execute_in_subprocess(code: str, frame: Any) -> dict[str, Any]:
             _raise_child_error(payload, available_columns=cols)
         stdout_text = payload.get("stdout") or ""
         if isinstance(stdout_text, str) and len(stdout_text) > _SANDBOX_STDOUT_MAX_CHARS:
+            compressed = compress_tool_output(stdout_text, max_chars=_SANDBOX_STDOUT_MAX_CHARS)
             payload["stdout"] = (
-                stdout_text[:_SANDBOX_STDOUT_MAX_CHARS]
-                + f"\n…（print 输出过长，已截断至 {_SANDBOX_STDOUT_MAX_CHARS} 字符）"
+                compressed.text
+                + f"\n…（print 输出过长，已截断至 {_SANDBOX_STDOUT_MAX_CHARS} 字符，"
+                f"压缩策略：{compressed.strategy}）"
             )
         return payload
 
