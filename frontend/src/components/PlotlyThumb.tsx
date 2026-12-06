@@ -194,6 +194,22 @@ function countHeatmapCells(z: unknown): number {
   return z.length;
 }
 
+function scaleMarkerSize(
+  size: unknown,
+  factor: number,
+  minPx: number,
+  maxPx: number,
+): unknown {
+  const clamp = (n: number) => Math.max(minPx, Math.min(maxPx, Number((n * factor).toFixed(2))));
+  if (typeof size === "number" && Number.isFinite(size)) {
+    return clamp(size);
+  }
+  if (Array.isArray(size)) {
+    return size.map((item) => (typeof item === "number" && Number.isFinite(item) ? clamp(item) : item));
+  }
+  return size;
+}
+
 function simplifyNonDensityTraces(
   data: unknown[],
   is3d: boolean,
@@ -229,6 +245,38 @@ function simplifyNonDensityTraces(
       delete copy.texttemplate;
       return copy;
     }
+    if (record.type === "funnel") {
+      const copy: Record<string, unknown> = { ...record, textinfo: "none" };
+      delete copy.text;
+      delete copy.texttemplate;
+      return copy;
+    }
+    if (record.type === "scattergeo" || record.type === "choropleth") {
+      const copy: Record<string, unknown> = { ...record, showscale: false };
+      delete copy.colorbar;
+      delete copy.text;
+      const marker = asRecord(record.marker);
+      if (marker) {
+        const nextMarker: Record<string, unknown> = { ...marker, showscale: false };
+        delete nextMarker.colorbar;
+        if ("size" in marker) {
+          if (marker.sizemode === "area" && typeof marker.sizeref === "number" && Number.isFinite(marker.sizeref)) {
+            nextMarker.sizeref = marker.sizeref * 4.5;
+          } else {
+            nextMarker.size = scaleMarkerSize(marker.size, 0.3, 3, 10);
+          }
+          if (typeof nextMarker.sizemin === "number") {
+            nextMarker.sizemin = Math.min(nextMarker.sizemin, 2.5);
+          }
+        }
+        const mLine = asRecord(marker.line);
+        if (mLine) {
+          nextMarker.line = { ...mLine, width: Math.min(typeof mLine.width === "number" ? mLine.width : 0.5, 0.5) };
+        }
+        copy.marker = nextMarker;
+      }
+      return copy;
+    }
     if (record.type === "sankey") {
       const copy: Record<string, unknown> = {
         ...record,
@@ -246,18 +294,31 @@ function simplifyNonDensityTraces(
       return copy;
     }
     if (record.type === "parcoords") {
-      return {
+      const copy: Record<string, unknown> = {
         ...record,
         labelfont: { ...(asRecord(record.labelfont) ?? {}), size: 7, color: fontColor },
-        tickfont: { ...(asRecord(record.tickfont) ?? {}), size: 6, color: fontColor },
-        rangefont: { ...(asRecord(record.rangefont) ?? {}), size: 6, color: fontColor },
+        tickfont: { size: 1, color: "rgba(0,0,0,0)" },
+        rangefont: { size: 1, color: "rgba(0,0,0,0)" },
       };
+      const line = asRecord(record.line);
+      if (line) {
+        const nextLine: Record<string, unknown> = { ...line, showscale: false };
+        delete nextLine.colorbar;
+        copy.line = nextLine;
+      }
+      return copy;
     }
     if (record.type === "splom") {
       const copy: Record<string, unknown> = { ...record };
       const marker = asRecord(record.marker);
       if (marker) {
-        copy.marker = { ...marker, size: Math.min(typeof marker.size === "number" ? marker.size : 4, 3), showscale: false };
+        const nextMarker: Record<string, unknown> = {
+          ...marker,
+          size: Math.min(typeof marker.size === "number" ? marker.size : 4, 3),
+          showscale: false,
+        };
+        delete nextMarker.colorbar;
+        copy.marker = nextMarker;
       }
       if (Array.isArray(record.dimensions)) {
         copy.dimensions = record.dimensions.map((dim) => {
@@ -267,15 +328,45 @@ function simplifyNonDensityTraces(
       }
       return copy;
     }
-    if ((record.type === "scatter" || record.type === "scattergl") && typeof record.mode === "string" && record.mode.includes("text")) {
-      const nextMode = record.mode
-        .split("+")
-        .filter((part) => part.trim() !== "text")
-        .join("+") || "markers";
-      const copy: Record<string, unknown> = { ...record, mode: nextMode };
-      delete copy.text;
-      delete copy.texttemplate;
-      return copy;
+    if (record.type === "scatter" || record.type === "scattergl") {
+      let copy: Record<string, unknown> | null = null;
+      if (typeof record.mode === "string" && record.mode.includes("text")) {
+        const parts = record.mode
+          .split("+")
+          .map((part) => part.trim())
+          .filter((part) => part && part !== "text");
+        if (parts.length === 0) {
+          // 纯文本标注轨迹（如森林图右侧 HR 文本列）：缩略图直接隐藏，绝不退化成红点
+          return { ...record, visible: false };
+        }
+        copy = { ...record, mode: parts.join("+") };
+        delete copy.text;
+        delete copy.texttemplate;
+      }
+      const marker = asRecord((copy ?? record).marker);
+      if (marker) {
+        const hasBubbleSize =
+          Array.isArray(marker.size) || (typeof marker.size === "number" && marker.size > 11);
+        const hasScale = marker.showscale === true || marker.colorbar !== undefined;
+        if (hasBubbleSize || hasScale) {
+          const target = copy ?? { ...record };
+          const nextMarker: Record<string, unknown> = { ...marker };
+          if (hasScale) {
+            nextMarker.showscale = false;
+            delete nextMarker.colorbar;
+          }
+          if (hasBubbleSize) {
+            if (marker.sizemode === "area" && typeof marker.sizeref === "number" && Number.isFinite(marker.sizeref)) {
+              nextMarker.sizeref = marker.sizeref * 4.0;
+            } else {
+              nextMarker.size = scaleMarkerSize(marker.size, 0.48, 3.5, 13);
+            }
+          }
+          target.marker = nextMarker;
+          copy = target;
+        }
+      }
+      if (copy) return copy;
     }
     return trace;
   });
@@ -351,9 +442,20 @@ export function simplifyPlotlyForThumb(
     // 3D / 地图 / 桑基自带空间，收紧边距让主体铺满 211×132 缩略卡
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
   } else if (hasPolar) {
-    layout.margin = { l: 20, r: 20, t: 16, b: 16 };
+    layout.margin = { l: 24, r: 24, t: 16, b: 16 };
   } else {
     layout.margin = { l: 36, r: 8, t: 14, b: 22 };
+  }
+  // 隐藏 Plotly Express 顶层共享色标（coloraxis / coloraxis2…），避免挤占缩略卡宽度
+  for (const key of Object.keys(layout)) {
+    if (/^coloraxis[0-9]*$/.test(key)) {
+      const ca = asRecord(layout[key]);
+      if (ca) {
+        const nextCa: Record<string, unknown> = { ...ca, showscale: false };
+        delete nextCa.colorbar;
+        layout[key] = nextCa;
+      }
+    }
   }
   layout.paper_bgcolor = theme.paper;
   layout.plot_bgcolor = theme.paper;
@@ -382,17 +484,47 @@ export function simplifyPlotlyForThumb(
       if (isDark && typeof copy.linecolor === "string") copy.linecolor = theme.grid;
       copy.tickfont = {
         ...(copy.tickfont && typeof copy.tickfont === "object" ? (copy.tickfont as Record<string, unknown>) : {}),
-        size: 9,
+        size: 8,
         color: theme.font,
       };
       if (hasSplom) {
         copy.showticklabels = false;
         copy.ticks = "";
+      } else if (!density) {
+        copy.automargin = true;
       }
       layout[key] = density ? densityAxis(copy, theme.font) : copy;
     }
   }
-  // 3D 场景：铺满 domain、背景与轴墙同步主题色，隐藏刻度文字避免底边裁切
+  // SPLOM 会按维度数隐式生成 xaxis2..N / yaxis2..N（即便原 layout 未显式声明），
+  // 必须显式关闭刻度文字并同步暗色网格线，否则缩略卡左侧会出现密集数字与亮白网格。
+  if (hasSplom) {
+    let dimCount = 4;
+    for (const trace of rawData) {
+      const rec = asRecord(trace);
+      if (rec?.type === "splom" && Array.isArray(rec.dimensions)) {
+        dimCount = Math.max(dimCount, rec.dimensions.length);
+      }
+    }
+    const maxAxes = Math.min(dimCount, 8);
+    for (let i = 1; i <= maxAxes; i++) {
+      const suffix = i === 1 ? "" : String(i);
+      for (const prefix of ["xaxis", "yaxis"] as const) {
+        const k = `${prefix}${suffix}`;
+        const existing = asRecord(layout[k]) ?? {};
+        layout[k] = {
+          ...existing,
+          title: { text: "" },
+          showticklabels: false,
+          ticks: "",
+          gridcolor: theme.grid,
+          zerolinecolor: theme.zeroLine,
+          zeroline: false,
+        };
+      }
+    }
+  }
+  // 3D 场景：铺满 domain、背景与轴墙同步主题色，显式置空轴标题防止 Plotly 回填默认 X/Y/Z
   const scene = asRecord(layout.scene);
   if (scene) {
     const sceneCopy: Record<string, unknown> = { ...scene };
@@ -401,8 +533,9 @@ export function simplifyPlotlyForThumb(
     for (const key of ["xaxis", "yaxis", "zaxis"]) {
       const axis = asRecord(sceneCopy[key]);
       const copy: Record<string, unknown> = axis ? { ...axis } : {};
-      delete copy.title;
+      copy.title = { text: "" };
       copy.showticklabels = false;
+      copy.showspikes = false;
       copy.backgroundcolor = theme.paper;
       copy.gridcolor = theme.grid;
       copy.zerolinecolor = theme.zeroLine;
@@ -421,6 +554,7 @@ export function simplifyPlotlyForThumb(
   if (geo) {
     layout.geo = {
       ...geo,
+      domain: { x: [0, 1], y: [0, 1] },
       bgcolor: isDark ? "#141e2e" : (geo.bgcolor ?? theme.paper),
       framecolor: theme.grid,
       lataxis: { ...(asRecord(geo.lataxis) ?? {}), gridcolor: theme.grid },

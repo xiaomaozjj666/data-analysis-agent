@@ -345,7 +345,7 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect(lightScene.bgcolor).toBe("#fbfaf5");
     for (const axisKey of ["xaxis", "yaxis", "zaxis"]) {
       const axis = lightScene[axisKey] as Record<string, unknown>;
-      expect(axis.title).toBeUndefined();
+      expect(axis.title).toEqual({ text: "" });
       expect(axis.showticklabels).toBe(false);
       expect(axis.backgroundcolor).toBe("#fbfaf5");
       expect((axis.tickfont as { size: number }).size).toBe(7);
@@ -539,13 +539,51 @@ describe("PlotlyThumb component", () => {
 
     const scatter = simplifyPlotlyForThumb(
       {
-        data: [{ type: "scatter", mode: "markers+text", x: [1, 2], y: [3, 4], text: ["A", "B"] }],
+        data: [
+          { type: "scatter", mode: "markers+text", x: [1, 2], y: [3, 4], text: ["A", "B"], marker: { size: [20, 40] } },
+          { type: "scatter", mode: "text", x: [1.1], y: [3], text: ["0.58 (0.50-0.67)"] },
+        ],
         layout: {},
       },
       false,
     );
-    expect((scatter.data[0] as { mode: string }).mode).toBe("markers");
+    expect((scatter.data[0] as { mode: string; marker: { size: number[] } }).mode).toBe("markers");
     expect((scatter.data[0] as { text?: unknown }).text).toBeUndefined();
+    expect((scatter.data[0] as { marker: { size: number[] } }).marker.size).toEqual([9.6, 13]);
+    expect((scatter.data[1] as { visible: boolean }).visible).toBe(false);
+
+    const geo = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "scattergeo", lat: [31], lon: [121], marker: { size: [36], showscale: true, colorbar: { title: "CII" } } }],
+        layout: { geo: { bgcolor: "#fbfaf5" } },
+      },
+      true,
+    );
+    const geoTrace = geo.data[0] as { showscale: boolean; marker: { size: number[]; showscale: boolean; colorbar?: unknown } };
+    expect(geoTrace.showscale).toBe(false);
+    expect(geoTrace.marker.showscale).toBe(false);
+    expect(geoTrace.marker.colorbar).toBeUndefined();
+    expect(geoTrace.marker.size).toEqual([10]);
+    expect((geo.layout.geo as { domain: { x: number[]; y: number[] } }).domain).toEqual({ x: [0, 1], y: [0, 1] });
+
+    const funnel = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "funnel", y: ["曝光", "点击"], x: [100, 20], textinfo: "value+percent initial" }],
+        layout: {},
+      },
+      false,
+    );
+    expect((funnel.data[0] as { textinfo: string }).textinfo).toBe("none");
+
+    const surface = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "surface", z: [[1, 2], [3, 4]] }],
+        layout: { scene: { xaxis: { title: "航速" } } },
+      },
+      false,
+    );
+    expect(((surface.layout.scene as Record<string, { title: { text: string } }>).xaxis).title).toEqual({ text: "" });
+    expect(((surface.layout.scene as Record<string, { title: { text: string } }>).yaxis).title).toEqual({ text: "" });
   });
 
   it("previewUrl 变化时重新拉取新图表数据", async () => {

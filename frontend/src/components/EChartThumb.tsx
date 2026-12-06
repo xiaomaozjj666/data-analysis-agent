@@ -328,11 +328,26 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
     const sourceColors = (
       ((sourceVm.inRange as Record<string, unknown> | undefined)?.color as string[] | undefined) ?? DEFAULT_HEATMAP_PALETTE
     );
+    const mappedColors = isDark
+      ? sourceColors.map((hex, idx) => {
+          // 暖色多段热力图（如错误率矩阵，起始色接近纯白/米白）在深色卡片中压低最低档底色，
+          // 避免整块热力图变成刺眼白块；保留高值亮色端。
+          if (idx === 0 && sourceColors.length >= 3) {
+            const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+            if (m) {
+              const n = parseInt(m[1], 16);
+              const [, , l] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
+              if (l >= 0.9) return "#232b3a";
+            }
+          }
+          return boostForDark(hex);
+        })
+      : sourceColors;
     output.visualMap = {
       min: sourceVm.min,
       max: sourceVm.max,
       show: false,
-      inRange: { color: isDark ? sourceColors.map(boostForDark) : sourceColors },
+      inRange: { color: mappedColors },
     };
   } else if (output.tooltip) {
     // formatter 是 JS 函数字符串，已在上游剥离；保留 trigger 走默认样式
@@ -508,6 +523,7 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
   let gridTop = 14;
   if (Array.isArray(output.series)) {
     const pieCount = output.series.filter((item) => asRecord(item)?.type === "pie").length;
+    const gaugeCount = output.series.filter((item) => asRecord(item)?.type === "gauge").length;
     for (const item of output.series) {
       if (!item || typeof item !== "object") continue;
       const s = item as Record<string, unknown>;
@@ -523,7 +539,8 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
         s.upperLabel = { show: false };
         const label = asRecord(s.label);
         if (label && label.show !== false) {
-          s.label = { ...label, fontSize: 8, overflow: "truncate" };
+          // 缩略卡内隐藏狭窄色块的截断碎片文字（如 "华..."、"72."），悬停/全图可读完整标签
+          s.label = { ...label, show: false, fontSize: 8, overflow: "truncate" };
         }
         const itemStyle = asRecord(s.itemStyle) ?? {};
         s.itemStyle = {
@@ -549,10 +566,23 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
         // 缩略卡内隐藏桑基节点文字，避免右侧节点被裁切成单字/数字；悬停与全图仍可读完整标签
         s.label = { ...(asRecord(s.label) ?? {}), show: false, fontSize: 8, color: textColor };
       } else if (type === "gauge") {
+        const isMulti = gaugeCount > 1;
+        if (isMulti && typeof s.radius === "string" && parseFloat(s.radius) > 36) {
+          s.radius = "34%";
+        }
         const title = asRecord(s.title) ?? {};
-        s.title = { ...title, fontSize: 7, offsetCenter: [0, "74%"], color: textColor };
+        s.title = {
+          ...title,
+          fontSize: isMulti ? 6.5 : 7,
+          offsetCenter: isMulti ? [0, "96%"] : [0, "74%"],
+          color: textColor,
+        };
         const detail = asRecord(s.detail) ?? {};
-        s.detail = { ...detail, fontSize: 10, offsetCenter: [0, "18%"] };
+        s.detail = {
+          ...detail,
+          fontSize: isMulti ? 8 : 10,
+          offsetCenter: isMulti ? [0, "6%"] : [0, "18%"],
+        };
         s.axisLabel = { show: false };
         s.axisTick = { show: false };
         s.splitLine = { show: false };
@@ -562,13 +592,16 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
           ...axisLine,
           lineStyle: {
             ...lineStyle,
-            width: Math.min(typeof lineStyle.width === "number" ? lineStyle.width : 8, 6),
+            width: Math.min(typeof lineStyle.width === "number" ? lineStyle.width : 8, isMulti ? 4.5 : 6),
             color: [[1, isDark ? "#2e3545" : "#e6ebf8"]],
           },
         };
         const progress = asRecord(s.progress);
         if (progress) {
-          s.progress = { ...progress, width: Math.min(typeof progress.width === "number" ? progress.width : 8, 6) };
+          s.progress = {
+            ...progress,
+            width: Math.min(typeof progress.width === "number" ? progress.width : 8, isMulti ? 4.5 : 6),
+          };
         }
       } else if (type === "sunburst") {
         s.center = ["50%", "50%"];
@@ -617,10 +650,16 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
       const markLine = s.markLine as Record<string, unknown> | undefined;
       if (markLine && typeof markLine === "object" && Array.isArray(markLine.data)) {
         const avg = nums.reduce((a, b) => a + b, 0) / nums.length;
+        // 缩略卡内隐藏过大的阈值/SLA 参考线标注文字，避免盖住峰值曲线；保留清晰的虚线参考线
+        markLine.label = { ...(asRecord(markLine.label) ?? {}), show: false };
         for (const item of markLine.data) {
-          if (item && typeof item === "object" && (item as { type?: unknown }).type === "average") {
+          if (item && typeof item === "object") {
             const it = item as Record<string, unknown>;
-            it.label = { ...((it.label as Record<string, unknown> | undefined) ?? {}), formatter: `均值 ${formatCompact(avg)}` };
+            if (it.type === "average") {
+              it.label = { ...((it.label as Record<string, unknown> | undefined) ?? {}), show: false, formatter: `均值 ${formatCompact(avg)}` };
+            } else if (it.label && typeof it.label === "object") {
+              it.label = { ...(it.label as Record<string, unknown>), show: false };
+            }
           }
         }
       }
