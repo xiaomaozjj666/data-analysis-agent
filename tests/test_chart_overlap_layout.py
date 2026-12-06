@@ -216,3 +216,17 @@ def test_short_viewport_min_height_and_legacy_legend_anchor():
     assert demo_fig.layout.legend.yref == "container"
     assert demo_fig.layout.margin.b >= 90
 
+
+def test_dark_mode_scripts_cover_geo_polar_calendar_gauge_and_sankey():
+    from data_agent.tools._plotly_render import _PLOTLY_DARK_MODE_SCRIPT
+
+    assert "geo[0-9]*" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "polar[0-9]*" in _PLOTLY_DARK_MODE_SCRIPT
+    assert ".bgcolor" in _PLOTLY_DARK_MODE_SCRIPT
+
+    assert "cur.calendar" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "s.type === 'gauge'" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "s.type === 'sankey'" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "cur.angleAxis" in _ECHARTS_DARK_MODE_SCRIPT
+
+

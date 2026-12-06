@@ -270,6 +270,14 @@ export function simplifyPlotlyForThumb(
       return typeof t === "string" && PLOTLY_3D_TRACE_TYPES.has(t);
     });
   const is3d = hasScene || has3dTrace;
+  const hasGeo = Boolean(asRecord(layout.geo));
+  const hasPolar = Boolean(asRecord(layout.polar));
+  const isTightSpecial =
+    Array.isArray(rawData) &&
+    rawData.some((trace) => {
+      const t = asRecord(trace)?.type;
+      return typeof t === "string" && (t === "sankey" || t === "parcoords" || t === "scattergeo" || t === "choropleth");
+    });
   // 缩略图统一去掉 layout.annotations（避免峰值/UCL 等标注在 209×131 卡片内重叠或裁切；完整预览保留全部标注）
   delete layout.annotations;
   if (density) {
@@ -277,9 +285,11 @@ export function simplifyPlotlyForThumb(
     delete layout.shapes;
     // 轴刻度与轴名全部隐掉，留着边距只是浪费 131px 的绘图区
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
-  } else if (is3d) {
-    // 3D 场景自带视角空间，去掉 2D 边距让 WebGL 场景铺满 211×132 缩略卡
+  } else if (is3d || hasGeo || isTightSpecial) {
+    // 3D / 地图 / 桑基 / 平行坐标自带空间，收紧边距让主体铺满 211×132 缩略卡
     layout.margin = { l: 2, r: 2, t: 2, b: 2 };
+  } else if (hasPolar) {
+    layout.margin = { l: 14, r: 14, t: 12, b: 12 };
   } else {
     layout.margin = { l: 36, r: 8, t: 14, b: 22 };
   }
@@ -298,9 +308,8 @@ export function simplifyPlotlyForThumb(
     bordercolor: theme.grid,
     font: { color: theme.hoverFont },
   };
-  // 密度图要覆盖全部子图轴（分面是 xaxis2/yaxis2 …，边缘直方图还有 xaxis3），
-  // 普通图维持原来只认三根主轴的行为。
-  const axisKeys = density ? Object.keys(layout).filter(isAxisKey) : ["xaxis", "yaxis", "zaxis"];
+  // 覆盖全部子图轴（含多子图/SPLOM/K线双联图的 xaxis2/yaxis2…），统一去轴名并换肤。
+  const axisKeys = Array.from(new Set([...Object.keys(layout).filter(isAxisKey), "xaxis", "yaxis", "zaxis"]));
   for (const key of axisKeys) {
     const axis = layout[key];
     if (axis && typeof axis === "object") {
@@ -340,6 +349,36 @@ export function simplifyPlotlyForThumb(
       sceneCopy[key] = copy;
     }
     layout.scene = sceneCopy;
+  }
+  // 地理（geo）与极坐标（polar）子图跟随主题色，避免暗色卡片出现亮色块
+  const geo = asRecord(layout.geo);
+  if (geo) {
+    layout.geo = {
+      ...geo,
+      bgcolor: isDark ? "#141e2e" : (geo.bgcolor ?? theme.paper),
+      framecolor: theme.grid,
+      lataxis: { ...(asRecord(geo.lataxis) ?? {}), gridcolor: theme.grid },
+      lonaxis: { ...(asRecord(geo.lonaxis) ?? {}), gridcolor: theme.grid },
+    };
+  }
+  const polar = asRecord(layout.polar);
+  if (polar) {
+    layout.polar = {
+      ...polar,
+      bgcolor: theme.paper,
+      angularaxis: {
+        ...(asRecord(polar.angularaxis) ?? {}),
+        gridcolor: theme.grid,
+        linecolor: theme.zeroLine,
+        tickfont: { size: 7, color: theme.font },
+      },
+      radialaxis: {
+        ...(asRecord(polar.radialaxis) ?? {}),
+        gridcolor: theme.grid,
+        linecolor: theme.zeroLine,
+        showticklabels: false,
+      },
+    };
   }
   // 密度图要重建 trace（去色标 + 换档位色标），普通图暗色下提亮近黑系列色；
   // 非密度图同时清理 3D colorbar、密集热力图单元格文字/色标以及瀑布图顶部文字标签。

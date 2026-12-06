@@ -502,10 +502,41 @@ _PLOTLY_DARK_MODE_SCRIPT = (
       update[key + '.zerolinecolor'] = isDark ? '#3a4458' : '#C9D5D1';
     });
     // 3D 场景的轴面板/网格不在这套 xaxis 规则里，单独跟主题切换。
-    ['xaxis', 'yaxis', 'zaxis'].forEach(function(axis) {
-      update['scene.' + axis + '.backgroundcolor'] = isDark ? '#1a2626' : '#e9e6dc';
-      update['scene.' + axis + '.gridcolor'] = isDark ? '#2a3445' : 'rgba(16,42,42,0.24)';
-      update['scene.' + axis + '.zerolinecolor'] = isDark ? '#3a4458' : 'rgba(16,42,42,0.32)';
+    if (plotEl.layout.scene) {
+      ['xaxis', 'yaxis', 'zaxis'].forEach(function(axis) {
+        update['scene.' + axis + '.backgroundcolor'] = isDark ? '#1a2626' : '#e9e6dc';
+        update['scene.' + axis + '.gridcolor'] = isDark ? '#2a3445' : 'rgba(16,42,42,0.24)';
+        update['scene.' + axis + '.zerolinecolor'] = isDark ? '#3a4458' : 'rgba(16,42,42,0.32)';
+      });
+    }
+    // 地理（geo/geo2…）与极坐标（polar/polar2…）子图背景/网格跟随主题切换，
+    // 避免暗色模式下残留亮色地图底板或白色极坐标盘导致白色刻度不可读。
+    if (!plotEl.__lightSubplotBg) plotEl.__lightSubplotBg = {};
+    Object.keys(plotEl.layout).forEach(function(key) {
+      if (/^geo[0-9]*$/.test(key) && plotEl.layout[key]) {
+        var g = plotEl.layout[key];
+        if (!(key in plotEl.__lightSubplotBg)) {
+          plotEl.__lightSubplotBg[key] = g.bgcolor || '#fbfaf5';
+        }
+        update[key + '.bgcolor'] = isDark ? '#141e2e' : plotEl.__lightSubplotBg[key];
+        update[key + '.framecolor'] = isDark ? '#2a3445' : 'rgba(100,116,139,0.4)';
+        update[key + '.lataxis.gridcolor'] = isDark ? 'rgba(148,163,184,0.18)' : 'rgba(100,116,139,0.22)';
+        update[key + '.lonaxis.gridcolor'] = isDark ? 'rgba(148,163,184,0.18)' : 'rgba(100,116,139,0.22)';
+        if (g.showland) update[key + '.landcolor'] = isDark ? '#243044' : (g.landcolor || '#e5ece9');
+        if (g.showocean) update[key + '.oceancolor'] = isDark ? '#141e2e' : (g.oceancolor || '#eaf3f8');
+        if (g.showcoastlines) update[key + '.coastlinecolor'] = isDark ? '#4a5a75' : (g.coastlinecolor || '#94a3b8');
+        if (g.showcountries) update[key + '.countrycolor'] = isDark ? '#3b4a62' : (g.countrycolor || '#cbd5e1');
+      } else if (/^polar[0-9]*$/.test(key) && plotEl.layout[key]) {
+        var p = plotEl.layout[key];
+        if (!(key in plotEl.__lightSubplotBg)) {
+          plotEl.__lightSubplotBg[key] = p.bgcolor || '#fbfaf5';
+        }
+        update[key + '.bgcolor'] = isDark ? '#1c2433' : plotEl.__lightSubplotBg[key];
+        update[key + '.angularaxis.gridcolor'] = isDark ? '#2a3445' : '#E5ECE9';
+        update[key + '.angularaxis.linecolor'] = isDark ? '#3a4458' : '#C9D5D1';
+        update[key + '.radialaxis.gridcolor'] = isDark ? '#2a3445' : '#E5ECE9';
+        update[key + '.radialaxis.linecolor'] = isDark ? '#3a4458' : '#C9D5D1';
+      }
     });
     // 图内按钮（主体尺度/全量视图、显示抽样原始点）是显式写死的浅色底 + 深色字，
     // 暗色主题下会变成一块白斑；逐组跟着主题换底色/字色/描边。

@@ -416,3 +416,25 @@ def test_chart_delivery_wiring_is_non_breaking_for_plotly_and_echarts(
         assert echarts_warn_res["status"] == "ok"
         assert echarts_warn_res["html_check_warnings"][0]["rule_id"] == "title-width-budget"
         assert "ECharts HTML self-check flagged" in caplog.text
+
+
+def test_inlined_library_script_ufffd_does_not_false_positive_mojibake() -> None:
+    """Oversized inlined JS bundles (like plotly.min.js) may contain U+FFFD regexes."""
+    big_lib = "var _pad='" + ("x" * 260_000) + "';var _re=/\ufffd/g;"
+    html = _minimal_valid_html(
+        title="离线地理气泡图",
+        head_extra=f"<script>{big_lib}</script>",
+    )
+    findings = check_chart_html(html)
+    assert findings == []
+    assert should_block_chart(findings) is False
+
+    # Genuine mojibake outside the library bundle must still be flagged.
+    bad_html = _minimal_valid_html(
+        title="离线\ufffd气泡图",
+        head_extra=f"<script>{big_lib}</script>",
+    )
+    bad_findings = check_chart_html(bad_html)
+    assert [f.rule_id for f in bad_findings] == ["doc-mojibake"]
+    assert should_block_chart(bad_findings) is True
+

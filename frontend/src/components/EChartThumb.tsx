@@ -471,6 +471,33 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
     output.radar = normalizeRadar(output.radar);
   }
 
+  // 日历坐标系（Calendar Heatmap）：收紧边距、隐藏月/日/年文字并同步暗色网格描边
+  const normalizeCalendar = (entry: unknown): unknown => {
+    const record = asRecord(entry);
+    if (!record) return entry;
+    const itemStyle = asRecord(record.itemStyle) ?? {};
+    return {
+      ...record,
+      top: 10,
+      bottom: 10,
+      left: 8,
+      right: 8,
+      cellSize: ["auto", "auto"],
+      yearLabel: { show: false },
+      monthLabel: { show: false },
+      dayLabel: { show: false },
+      itemStyle: {
+        ...itemStyle,
+        borderColor: isDark ? "#1c2433" : "#fbfaf5",
+        borderWidth: 0.8,
+        color: isDark ? "#232b3a" : "#ffffff",
+      },
+      splitLine: { show: true, lineStyle: { color: isDark ? "#39435c" : "#cbd5e1", width: 0.8 } },
+    };
+  };
+  if (Array.isArray(output.calendar)) output.calendar = output.calendar.map(normalizeCalendar);
+  else if (output.calendar && typeof output.calendar === "object") output.calendar = normalizeCalendar(output.calendar);
+
   // 全局文字统一主题色，画布上才可读
   if (!output.textStyle) output.textStyle = { color: textColor };
 
@@ -512,7 +539,26 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
         s.right = 8;
         const label = asRecord(s.label);
         if (!label || label.show !== false) {
-          s.label = { ...(label ?? {}), fontSize: 8 };
+          s.label = { ...(label ?? {}), fontSize: 8, color: textColor };
+        }
+      } else if (type === "gauge") {
+        const title = asRecord(s.title) ?? {};
+        s.title = { ...title, fontSize: 8, color: textColor };
+        const detail = asRecord(s.detail) ?? {};
+        s.detail = { ...detail, fontSize: 11 };
+        const axisLine = asRecord(s.axisLine) ?? {};
+        const lineStyle = asRecord(axisLine.lineStyle) ?? {};
+        s.axisLine = {
+          ...axisLine,
+          lineStyle: {
+            ...lineStyle,
+            width: Math.min(typeof lineStyle.width === "number" ? lineStyle.width : 8, 6),
+            color: [[1, isDark ? "#2e3545" : "#e6ebf8"]],
+          },
+        };
+        const progress = asRecord(s.progress);
+        if (progress) {
+          s.progress = { ...progress, width: Math.min(typeof progress.width === "number" ? progress.width : 8, 6) };
         }
       } else if (type === "sunburst") {
         s.center = ["50%", "50%"];
@@ -581,7 +627,9 @@ function simplifyForThumb(option: Record<string, unknown>, isDark: boolean): Rec
     Boolean(output.xAxis || output.yAxis || output.grid) ||
     (Array.isArray(output.series) &&
       output.series.some((item) => {
-        const t = asRecord(item)?.type;
+        const rec = asRecord(item);
+        const t = rec?.type;
+        if (rec?.coordinateSystem && rec.coordinateSystem !== "cartesian2d") return false;
         return (
           typeof t === "string" &&
           ["bar", "line", "scatter", "effectScatter", "boxplot", "candlestick", "heatmap", "pictorialBar", "custom"].includes(t)

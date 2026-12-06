@@ -359,6 +359,20 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
         if (cur.xAxis && cur.xAxis.length) update.xAxis = cur.xAxis.map(function() { return axisUpdate(); });
         if (cur.yAxis && cur.yAxis.length) update.yAxis = cur.yAxis.map(function() { return axisUpdate(); });
         if (cur.parallelAxis && cur.parallelAxis.length) update.parallelAxis = cur.parallelAxis.map(function() { return axisUpdate(); });
+        if (cur.angleAxis && cur.angleAxis.length) update.angleAxis = cur.angleAxis.map(function() { return axisUpdate(); });
+        if (cur.radiusAxis && cur.radiusAxis.length) update.radiusAxis = cur.radiusAxis.map(function() { return axisUpdate(); });
+        // 日历坐标系（Calendar Heatmap）：月/日/年标签与格子描边/分割线跟随主题
+        if (cur.calendar && cur.calendar.length) {
+          update.calendar = cur.calendar.map(function() {
+            return {
+              itemStyle: { color: isDark ? '#23252a' : '#ffffff', borderColor: isDark ? '#1a1b1e' : '#ffffff' },
+              splitLine: { lineStyle: { color: isDark ? '#3a3d45' : '#cbd5e1' } },
+              dayLabel: { color: labelColor },
+              monthLabel: { color: labelColor },
+              yearLabel: { color: textColor }
+            };
+          });
+        }
         // echarts-gl 3D 坐标轴不在 xAxis/yAxis 数组里，单独跟随主题；
         // gl 2.x 的 axisLabel 兼容 color / textStyle.color 两种写法，两者都设
         if (cur.xAxis3D) {
@@ -402,11 +416,11 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
             var light = chart.__vmLightRange[i];
             var upd = { textStyle: { color: labelColor } };
             if (light && light.length) {
-              var diverging = light.length > 3;
+              var diverging = light.length >= 5;
               upd.inRange = { color: isDark
                 ? (diverging
                     ? ['#6FA3DC', '#4C79A9', '#3c4654', '#2a2b2f', '#52383e', '#A0525E', '#E0787F']
-                    : ['#262b33', '#3A6386', '#4E8FC7'])
+                    : ['#1e2b33', '#2e7d78', '#52c4b4'])
                 : light };
             }
             if (densityBands) {
@@ -507,6 +521,20 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
               // symbolSize 为函数（size 维度）时同样剥掉：省略即不动现场。
               delete m.symbolSize;
               if (m.itemStyle) delete m.itemStyle.opacity;
+            }
+            if (s.type === 'gauge') {
+              m.title = Object.assign({}, m.title || {}, { color: labelColor });
+              m.axisLabel = Object.assign({}, m.axisLabel || {}, { color: labelColor });
+              m.axisLine = Object.assign({}, m.axisLine || {}, {
+                lineStyle: Object.assign({}, (m.axisLine && m.axisLine.lineStyle) || {}, {
+                  color: [[1, isDark ? '#2e3545' : '#e6ebf8']]
+                })
+              });
+            }
+            if (s.type === 'sankey') {
+              m.label = Object.assign({}, m.label || {}, { color: textColor });
+              delete m.links;
+              delete m.edges;
             }
             if (!dataMapped) delete m.data;
             return m;

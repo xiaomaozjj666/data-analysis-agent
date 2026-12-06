@@ -425,8 +425,19 @@ def check_chart_html(
     findings: list[HtmlCheckFinding] = []
     allowed_hosts = _normalize_allowed_hosts(allow_external_hosts)
 
+    parser = _ChartHtmlAuditParser()
+    parser.feed(html)
+    parser.close()
+
     # 1) Document encoding (mojibake / replacement character).
-    mojibake_count = html.count("\ufffd")
+    # Exclude oversized inlined JS library bundles (e.g. minified plotly.min.js
+    # legitimately contains a U+FFFD regex literal `/\ufffd/g` in its own source).
+    bundle_mojibake = sum(
+        script.count("\ufffd")
+        for script in parser.script_blocks
+        if len(script) > _MAX_SCRIPT_TITLE_SCAN_CHARS
+    )
+    mojibake_count = max(0, html.count("\ufffd") - bundle_mojibake)
     if mojibake_count > 0:
         findings.append(
             HtmlCheckFinding(
@@ -442,10 +453,6 @@ def check_chart_html(
                 ),
             )
         )
-
-    parser = _ChartHtmlAuditParser()
-    parser.feed(html)
-    parser.close()
 
     # 2) Document completeness (closing </body> and </html>).
     missing_closers: list[str] = []

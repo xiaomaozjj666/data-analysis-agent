@@ -519,4 +519,39 @@ describe("PlotlyThumb component", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(plotlyModule.newPlot).toHaveBeenCalledTimes(2));
   });
+
+  it("暗色缩略图同步 geo、polar 及多子图坐标轴（xaxis2/yaxis2）主题色", () => {
+    const geoRes = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "scattergeo", lon: [121.47], lat: [31.23] }],
+        layout: { geo: { bgcolor: "#eaf3f8", projection: { type: "natural earth" } } },
+      },
+      true,
+    );
+    expect((geoRes.layout.geo as Record<string, unknown>).bgcolor).toBe("#141e2e");
+    expect(geoRes.layout.margin).toEqual({ l: 2, r: 2, t: 2, b: 2 });
+
+    const polarRes = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "barpolar", r: [10], theta: ["东亚"] }],
+        layout: { polar: { bgcolor: "#fbfaf5" } },
+      },
+      true,
+    );
+    expect((polarRes.layout.polar as Record<string, unknown>).bgcolor).toBe("#1c2433");
+
+    const multiAxisRes = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "candlestick" }, { type: "bar", yaxis: "y2" }],
+        layout: {
+          xaxis: { title: { text: "日期" } },
+          yaxis: { title: { text: "股价" } },
+          yaxis2: { title: { text: "成交量" } },
+        },
+      },
+      true,
+    );
+    expect((multiAxisRes.layout.yaxis2 as Record<string, unknown>).title).toBeUndefined();
+    expect((multiAxisRes.layout.yaxis2 as Record<string, unknown>).gridcolor).toBe("#39435c");
+  });
 });

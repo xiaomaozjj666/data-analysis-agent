@@ -769,4 +769,38 @@ describe("EChartThumb component", () => {
       expect(last.series?.[0]?.data).toEqual([99]);
     });
   });
+
+  it("日历热力图、仪表盘与桑基图在暗色缩略图中正确收紧并换肤", () => {
+    const cal = simplifyForThumb(
+      {
+        calendar: { top: 108, left: 38, range: "2025", monthLabel: { show: true } },
+        visualMap: { min: 10, max: 100, inRange: { color: ["#e8f4f2", "#2A9D8F", "#1b5e58"] } },
+        series: [{ type: "heatmap", coordinateSystem: "calendar", data: [["2025-01-01", 40]] }],
+      },
+      true,
+    );
+    expect(cal.grid).toBeUndefined();
+    const calComp = cal.calendar as Record<string, unknown>;
+    expect(calComp.top).toBe(10);
+    expect((calComp.monthLabel as Record<string, unknown>).show).toBe(false);
+
+    const gauge = simplifyForThumb(
+      {
+        series: [{ type: "gauge", title: { fontSize: 12 }, detail: { fontSize: 18 }, data: [{ value: 88, name: "ORR" }] }],
+      },
+      true,
+    );
+    const gs = (gauge.series as Array<Record<string, unknown>>)[0];
+    expect((gs.title as Record<string, unknown>).color).toBe("#9aa0a6");
+    expect(((gs.axisLine as Record<string, unknown>).lineStyle as Record<string, unknown>).color).toEqual([[1, "#2e3545"]]);
+
+    const sankey = simplifyForThumb(
+      {
+        series: [{ type: "sankey", data: [{ name: "A" }], links: [] }],
+      },
+      true,
+    );
+    const sk = (sankey.series as Array<Record<string, unknown>>)[0];
+    expect((sk.label as Record<string, unknown>).color).toBe("#9aa0a6");
+  });
 });
