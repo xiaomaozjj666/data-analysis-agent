@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import pickle
 import sys
 import traceback
@@ -14,6 +13,19 @@ from data_agent.serialization import json_text
 
 _SANDBOX_FILENAME = "<sandbox>"
 _CODE_LINE_MAX_CHARS = 200
+_ERROR_MESSAGE_MAX_CHARS = 4_000
+_SANDBOX_RESULT_MAX_BYTES = 64 * 1024
+
+
+def _write_payload(out_path: Path, payload: dict[str, Any]) -> None:
+    """序列化后执行 UTF-8 字节硬限额，绝不把截断 JSON 写给父进程。"""
+    raw = json_text(payload).encode("utf-8")
+    if len(raw) > _SANDBOX_RESULT_MAX_BYTES:
+        raise ValueError(
+            f"沙箱结果超过 {_SANDBOX_RESULT_MAX_BYTES} 字节限制。"
+            "请先聚合、筛选或减少字符串与嵌套结果。"
+        )
+    out_path.write_bytes(raw)
 
 
 def _extract_sandbox_location(exc: BaseException, code: str) -> tuple[int | None, str]:
@@ -57,23 +69,22 @@ def main(argv: list[str] | None = None) -> int:
         with frame_path.open("rb") as handle:
             frame = pickle.load(handle)  # noqa: S301 — 只读父进程刚写入的 DataFrame 副本
         payload = run_user_code(code, frame)
-        out_path.write_text(json_text(payload), encoding="utf-8")
+        _write_payload(out_path, payload)
         return 0
     except BaseException as exc:  # noqa: BLE001 — 原样交给父进程翻译
         line_no, code_line = _extract_sandbox_location(exc, code)
         err_payload: dict[str, Any] = {
             "status": "error",
             "exc_type": type(exc).__name__,
-            "message": _sanitize_error_message(str(exc), code_path, frame_path, out_path),
+            "message": _sanitize_error_message(str(exc), code_path, frame_path, out_path)[
+                :_ERROR_MESSAGE_MAX_CHARS
+            ],
         }
         if line_no is not None:
             err_payload["line_no"] = line_no
         if code_line:
             err_payload["code_line"] = code_line
-        out_path.write_text(
-            json.dumps(err_payload, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _write_payload(out_path, err_payload)
         return 1
 
 

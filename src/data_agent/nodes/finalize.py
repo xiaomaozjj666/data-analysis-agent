@@ -10,6 +10,7 @@ from data_agent.callbacks import (
     ReportStreamCallback,
 )
 from data_agent.facts import extract_facts, facts_prompt_block, render_facts_markdown
+from data_agent.models import AnalysisCancelled
 from data_agent.nodes._utils import _message_text
 from data_agent.nodes.state import WorkflowState
 from data_agent.prompts import _FINALIZE_EVIDENCE_BUDGET, _FINALIZE_PER_STEP_MIN_CHARS
@@ -84,6 +85,9 @@ def finalize(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, Any]:
             **invoke_kwargs,
         )
         response = _message_text(final_message)
+    except AnalysisCancelled:
+        # 取消是工作流控制信号，不是模型故障；兜底为 completed 会覆盖取消终态。
+        raise
     except Exception:
         logger.exception("Finalize LLM summarize failed, falling back to evidence summary")
         response = ""

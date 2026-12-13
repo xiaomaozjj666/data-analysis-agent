@@ -419,7 +419,10 @@ def _notify_result(webhook_url: str, payload: dict[str, Any]) -> tuple[str | Non
                 code = int(status) if status is not None else None
             except (TypeError, ValueError):
                 code = None
-            return None, code, int((time.monotonic() - started) * 1000)
+            elapsed = int((time.monotonic() - started) * 1000)
+            if code is not None and not 200 <= code < 300:
+                return f"webhook 返回非成功状态：HTTP {code}", code, elapsed
+            return None, code, elapsed
     except urllib.error.HTTPError as exc:
         # HTTPError 是 URLError 子类：必须单独先接，否则 4xx/5xx 的状态码
         # 会在通用分支里丢失（正是最需要区分配置错误与对方故障的时候）。
@@ -592,7 +595,12 @@ def _send_sms_result(recipients: tuple[str, ...], text: str) -> tuple[str | None
         try:
             with _post_request(request) as response:
                 status = getattr(response, "status", None) or getattr(response, "code", None)
-                statuses.append(int(status) if status is not None else 201)
+                code = int(status) if status is not None else None
+                if code is not None:
+                    statuses.append(code)
+                if code is None or not 200 <= code < 300:
+                    detail = str(code) if code is not None else "未知"
+                    errors.append(f"{recipient}：Twilio 返回非成功状态 HTTP {detail}")
         except (urllib.error.URLError, OSError, ValueError) as exc:
             code = getattr(exc, "code", None)
             if isinstance(code, int):

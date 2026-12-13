@@ -536,6 +536,48 @@ def _resolved_module_path(node: ast.AST, aliases: dict[str, str]) -> str:
     return ".".join([root, *parts[1:]])
 
 
+def _validate_pandas_query_expression(expression: str) -> None:
+    """审查 ``DataFrame.query`` 的二级表达式，只放行无副作用的字面量运算。
+
+    pandas 会在自己的求值器里再次解析该字符串，因此外层的 ``ast.Constant``
+    审查并不足够。这里不接受 ``@`` 外部变量、反引号列名、属性或函数调用；
+    这些语法要么无法由 Python AST 安全表达，要么会重新暴露任意对象链。
+    """
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(
+            "沙箱 query 表达式只允许静态列运算，禁止 @ 外部变量、反引号及非法语法。"
+        ) from exc
+
+    allowed_containers = (
+        ast.Expression,
+        ast.BoolOp,
+        ast.BinOp,
+        ast.UnaryOp,
+        ast.Compare,
+        ast.Name,
+        ast.Constant,
+        ast.List,
+        ast.Tuple,
+    )
+    for node in ast.walk(tree):
+        if isinstance(
+            node,
+            (ast.operator, ast.unaryop, ast.boolop, ast.cmpop, ast.expr_context),
+        ):
+            continue
+        if not isinstance(node, allowed_containers):
+            raise ValueError(
+                "沙箱 query 表达式禁止属性访问、函数调用及动态求值；"
+                "请改用普通布尔索引或先在外层计算辅助列。"
+            )
+        if isinstance(node, ast.Name) and (
+            node.id in _FORBIDDEN_NAMES or node.id.startswith("__")
+        ):
+            raise ValueError(f"沙箱 query 表达式禁止使用 {node.id!r}。")
+
+
 def _validate_code(code: str) -> None:
     """AST 静态审查：语法、import 白名单、下划线属性/名称、危险内建、桥接属性链。"""
     if len(code) > _SANDBOX_CODE_MAX_CHARS:
@@ -548,6 +590,25 @@ def _validate_code(code: str) -> None:
     except SyntaxError as exc:
         raise ValueError(f"代码语法错误：{exc}") from exc
     aliases = _collect_import_aliases(tree)
+    validated_query_attrs: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in {"query", "eval"}:
+            continue
+        if node.func.attr == "eval":
+            raise ValueError("沙箱禁止 DataFrame.eval / pd.eval 等二级求值接口。")
+        expression_node = node.args[0] if node.args else next(
+            (keyword.value for keyword in node.keywords if keyword.arg == "expr"),
+            None,
+        )
+        if not isinstance(expression_node, ast.Constant) or not isinstance(
+            expression_node.value, str
+        ):
+            raise ValueError("沙箱 query 只接受静态字符串字面量表达式。")
+        _validate_pandas_query_expression(expression_node.value)
+        validated_query_attrs.add(node.func)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -565,6 +626,8 @@ def _validate_code(code: str) -> None:
                     )
                 _check_import_member(module, alias.name)
         elif isinstance(node, ast.Attribute):
+            if node.attr in {"query", "eval"} and node not in validated_query_attrs:
+                raise ValueError("沙箱禁止转交或间接调用 query/eval 二级求值接口。")
             if node.attr.startswith("_"):
                 raise ValueError(
                     f"沙箱禁止访问下划线开头的属性 {node.attr!r}（防止逃逸受限环境）。"

@@ -89,16 +89,53 @@ _DANGEROUS_FUNCTIONS = frozenset(
         "pg_stat_file",
         "lo_import",
         "lo_export",
+        "lo_unlink",
+        "lo_create",
+        "lo_open",
+        "lo_write",
+        "lowrite",
+        "lo_close",
+        "lo_truncate",
+        "lo_put",
         "dblink",
         "pg_terminate_backend",
         "pg_cancel_backend",
+        "pg_reload_conf",
+        "pg_rotate_logfile",
+        "pg_promote",
+        "pg_wal_replay_pause",
+        "pg_wal_replay_resume",
+        "pg_create_restore_point",
+        "pg_switch_wal",
+        "pg_start_backup",
+        "pg_stop_backup",
+        "pg_create_physical_replication_slot",
+        "pg_create_logical_replication_slot",
+        "pg_drop_replication_slot",
+        "pg_replication_slot_advance",
+        "pg_logical_emit_message",
+        "pg_notify",
+        "pg_export_snapshot",
+        "pg_sleep",
+        "nextval",
+        "setval",
         "set_config",
         "current_setting",
         "load_extension",
+        "http_get",
+        "http_post",
+        "http_put",
+        "http_patch",
+        "http_delete",
+        "http_head",
     }
 )
-#: 前缀匹配的危险函数（advisory 锁家族）。
-_DANGEROUS_FUNCTION_PREFIXES: tuple[str, ...] = ("pg_advisory",)
+#: 前缀匹配的危险函数（advisory 锁、dblink 外部连接、复制源/槽家族）。
+_DANGEROUS_FUNCTION_PREFIXES: tuple[str, ...] = (
+    "pg_advisory",
+    "dblink_",
+    "pg_replication_origin_",
+)
 
 
 def _scan_code_tokens(statement: str) -> list[str]:

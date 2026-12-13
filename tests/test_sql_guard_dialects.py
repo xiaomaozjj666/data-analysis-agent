@@ -124,6 +124,29 @@ def test_dangerous_functions_rejected():
             validate_select(sql)
 
 
+@pytest.mark.parametrize(
+    "function_name",
+    [
+        "dblink_connect",
+        "dblink_exec",
+        "nextval",
+        "setval",
+        "pg_notify",
+        "pg_reload_conf",
+        "pg_create_restore_point",
+        "pg_drop_replication_slot",
+        "pg_replication_origin_create",
+        "lo_unlink",
+        "pg_logical_emit_message",
+        "http_post",
+    ],
+)
+def test_side_effect_and_external_connection_functions_rejected(function_name):
+    statement = f"SELECT public.{function_name}(1)"
+    with pytest.raises(ValueError, match="不支持调用"):
+        validate_select(statement)
+
+
 def test_dangerous_names_inside_strings_or_comments_are_allowed():
     assert validate_select("SELECT 'pg_read_file' AS word") == "SELECT 'pg_read_file' AS word"
     assert validate_select("SELECT 1 -- pg_read_file") == "SELECT 1 -- pg_read_file"

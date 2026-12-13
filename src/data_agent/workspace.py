@@ -24,6 +24,8 @@ import os
 import re
 import shutil
 import threading
+import xml.etree.ElementTree as ET
+import zipfile
 from collections import OrderedDict
 from collections.abc import Sequence
 from datetime import datetime
@@ -451,6 +453,151 @@ class DataWorkspace:
             temporary.unlink(missing_ok=True)
             raise
         return destination
+
+    @staticmethod
+    def _check_upload_dimensions(rows: int, columns: int, max_rows: int, max_cells: int) -> None:
+        if columns > _MAX_COLUMNS:
+            raise ValueError(f"列数超过 {_MAX_COLUMNS}，拒绝加载以防止意外资源耗尽。")
+        if rows > max_rows or rows * columns > max_cells:
+            raise ValueError(
+                f"数据规模超过限制：最多 {max_rows:,} 行或 {max_cells:,} 个单元格。"
+            )
+
+    def check_source_limits(self, source: str | Path, *, max_rows: int, max_cells: int) -> None:
+        """在完整 DataFrame 解析前检查高危格式的规模。
+
+        Excel/Parquet 先读元数据或只读行流；PDF 逐页累计；DOCX 直接流式读取
+        XML，绝不先构造完整 DOM。XLSX/DOCX 还限制 ZIP 解压后总字节数，避免
+        压缩炸弹在主进程展开。通过后 ``load`` 再执行原有解析与最终规模复核。
+        """
+        path = Path(source).expanduser().resolve()
+        suffix = path.suffix.lower()
+        check = self._check_upload_dimensions
+
+        if suffix in {".xlsx", ".docx"}:
+            # 小配置对应更严格的解压预算；默认配置最高 512 MiB。
+            archive_budget = min(
+                512 * 1024 * 1024,
+                max(16 * 1024 * 1024, int(max_cells) * 64),
+            )
+            with zipfile.ZipFile(path) as archive:
+                uncompressed = 0
+                for member in archive.infolist():
+                    uncompressed += member.file_size
+                    if uncompressed > archive_budget:
+                        raise ValueError(
+                            "Office 文件解压后规模超过限制，拒绝解析可能的压缩炸弹。"
+                        )
+
+        if suffix == ".parquet":
+            import pyarrow.parquet as pq
+
+            # 仅读取 footer，不把列块解压进主进程。
+            metadata = pq.ParquetFile(path).metadata
+            check(metadata.num_rows, metadata.num_columns, max_rows, max_cells)
+            return
+
+        if suffix == ".xlsx":
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(path, read_only=True, data_only=True)
+            try:
+                if not workbook.worksheets:
+                    return
+                # pandas 默认只读第一张表；read_only 行流不会创建完整单元格矩阵。
+                sheet = workbook.worksheets[0]
+                rows = 0
+                columns = 0
+                for index, row in enumerate(sheet.iter_rows()):
+                    columns = max(columns, len(row))
+                    if index > 0:
+                        rows += 1
+                    check(rows, columns, max_rows, max_cells)
+            finally:
+                workbook.close()
+            return
+
+        if suffix == ".xls":
+            import xlrd
+
+            # BIFF 工作簿由 xlrd 按需读取；在 pandas 构造 DataFrame 前检查维度。
+            workbook = xlrd.open_workbook(str(path), on_demand=True)
+            try:
+                if workbook.nsheets:
+                    sheet = workbook.sheet_by_index(0)
+                    check(max(0, sheet.nrows - 1), sheet.ncols, max_rows, max_cells)
+            finally:
+                workbook.release_resources()
+            return
+
+        if suffix == ".pdf":
+            import pdfplumber
+
+            table_rows = 0
+            columns = 0
+            with pdfplumber.open(path) as pdf:
+                for page in pdf.pages:
+                    for table in page.extract_tables():
+                        if not table or len(table) < 2:
+                            continue
+                        table_rows += len(table) - 1
+                        columns = max(columns, len(table[0]))
+                        check(table_rows, columns, max_rows, max_cells)
+            if table_rows == 0:
+                # 与 _read_pdf 一致：完全没有表格时才按文本行统计。
+                text_rows = 0
+                with pdfplumber.open(path) as pdf:
+                    for page in pdf.pages:
+                        text = page.extract_text()
+                        if text:
+                            text_rows += len(text.splitlines())
+                            check(text_rows, 1, max_rows, max_cells)
+            return
+
+        if suffix != ".docx":
+            return
+
+        # 只保留计数器，不把 python-docx 的完整 XML DOM 建到主进程里。
+        table_rows = 0
+        paragraph_rows = 0
+        columns = 0
+        table_depth = 0
+        current_table_rows = 0
+        current_row_cells = 0
+        paragraph_has_text = False
+        with zipfile.ZipFile(path) as archive:
+            with archive.open("word/document.xml") as document_xml:
+                events = ("start", "end")
+                for event, element in ET.iterparse(document_xml, events=events):
+                    tag = element.tag.rsplit("}", 1)[-1]
+                    if event == "start":
+                        if tag == "tbl":
+                            if table_depth == 0:
+                                current_table_rows = 0
+                            table_depth += 1
+                        elif tag == "tr" and table_depth == 1:
+                            current_row_cells = 0
+                        elif tag == "p":
+                            paragraph_has_text = False
+                        continue
+
+                    if tag == "t" and element.text and element.text.strip():
+                        paragraph_has_text = True
+                    elif tag == "tc" and table_depth == 1:
+                        current_row_cells += 1
+                    elif tag == "tr" and table_depth == 1:
+                        current_table_rows += 1
+                        columns = max(columns, current_row_cells)
+                        if current_table_rows > 1:
+                            table_rows += 1
+                            check(table_rows, columns, max_rows, max_cells)
+                    elif tag == "p" and table_depth == 0 and paragraph_has_text:
+                        paragraph_rows += 1
+                    elif tag == "tbl":
+                        table_depth -= 1
+                    element.clear()
+        if table_rows == 0:
+            check(paragraph_rows, 1, max_rows, max_cells)
 
     def load(self, source: str | Path, copy_into_workspace: bool = False) -> dict[str, Any]:
         """加载数据文件到工作区并返回数据概况。

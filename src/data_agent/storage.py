@@ -3,7 +3,7 @@
 架构设计：
 - ``SessionStorage`` Protocol 定义统一接口，便于扩展新后端。
 - ``LocalSessionStorage``: 无操作实现，会话仅存在于进程内存和本地磁盘。
-- ``S3SessionStorage``: 将整个会话目录打包为 ZIP 上传到 S3/R2 bucket，
+- ``S3SessionStorage``: 将整个会话目录打包为独立临时 ZIP 上传到 S3/R2 bucket，
   支持跨重启恢复。下载时带路径穿越检查，防止恶意归档注入。
 - ``build_session_storage()``: 工厂函数，根据 DATA_AGENT_STORAGE_BACKEND
   环境变量选择后端。
@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Protocol
@@ -115,7 +116,7 @@ class S3SessionStorage:
 
     def sync_session(self, session_id: str, source: Path) -> None:
         source = source.resolve()
-        archive = source.parent / f".{session_id}.upload.zip"
+        archive: Path | None = None
         mtimes_store: dict[str, dict[str, tuple[int, int]]] | None = getattr(
             self, "_mtimes", None
         )
@@ -123,6 +124,11 @@ class S3SessionStorage:
         files: list[tuple[Path, str]] = []
         new_fingerprints: dict[str, tuple[int, int]] = {}
         try:
+            descriptor, archive_name = tempfile.mkstemp(
+                prefix=f".{session_id}.", suffix=".upload.zip", dir=source.parent
+            )
+            os.close(descriptor)
+            archive = Path(archive_name)
             for path in sorted(source.rglob("*")):
                 if not path.is_file():
                     continue
@@ -145,22 +151,33 @@ class S3SessionStorage:
         except Exception as exc:
             raise RuntimeError(f"R2/S3 会话持久化失败：{exc}") from exc
         finally:
-            archive.unlink(missing_ok=True)
+            if archive is not None:
+                archive.unlink(missing_ok=True)
 
     def restore_session(self, session_id: str, destination: Path) -> bool:
         destination = destination.resolve()
-        archive = destination.parent / f".{session_id}.download.zip"
+        archive: Path | None = None
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, archive_name = tempfile.mkstemp(
+                prefix=f".{session_id}.", suffix=".download.zip", dir=destination.parent
+            )
+            os.close(descriptor)
+            archive = Path(archive_name)
             self.client.download_file(self.bucket, self._key(session_id), str(archive))
         except Exception as exc:
             response = getattr(exc, "response", {})
             code = str(response.get("Error", {}).get("Code", ""))
             if code in {"404", "NoSuchKey", "NotFound"}:
-                archive.unlink(missing_ok=True)
+                if archive is not None:
+                    archive.unlink(missing_ok=True)
                 return False
+            if archive is not None:
+                archive.unlink(missing_ok=True)
             raise RuntimeError(f"R2/S3 会话恢复失败：{exc}") from exc
 
+        # 下载成功时 archive 必然已创建；此断言同时帮助类型检查收窄。
+        assert archive is not None
         try:
             with zipfile.ZipFile(archive) as bundle:
                 root = destination.resolve()

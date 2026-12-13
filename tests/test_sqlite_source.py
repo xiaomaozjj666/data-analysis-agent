@@ -325,6 +325,27 @@ def test_read_default_table_raises_for_invalid_file(tmp_path):
         read_default_table(fake)
 
 
+def test_read_default_table_unknown_row_count_always_uses_limit(db_path, monkeypatch):
+    import data_agent.sqlite_source as sqlite_source
+
+    monkeypatch.setattr(sqlite_source, "count_rows", lambda *_args, **_kwargs: -1)
+    monkeypatch.setattr(sqlite_source, "DEFAULT_LOAD_MAX_ROWS", 2)
+    queries: list[str] = []
+    real_read_sql = pd.read_sql_query
+
+    def _recording_read_sql(sql, *args, **kwargs):
+        queries.append(sql)
+        return real_read_sql(sql, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite_source.pd, "read_sql_query", _recording_read_sql)
+    frame, warnings = read_default_table(db_path)
+
+    assert queries
+    assert all("LIMIT 2" in sql.upper() for sql in queries)
+    assert len(frame) == 2
+    assert any("行数统计超时" in warning for warning in warnings)
+
+
 # ---------------------------------------------------------------------------
 # 会话内定位数据源
 # ---------------------------------------------------------------------------

@@ -1168,6 +1168,47 @@ def test_delivery_fields_recorded_in_run(tmp_path, monkeypatch):
     assert state["last_sms_status"] == 201
 
 
+def test_non_2xx_webhook_and_twilio_are_recorded_as_failures(tmp_path, monkeypatch):
+    monkeypatch.setenv(automation.TWILIO_SID_ENV, "AC123")
+    monkeypatch.setenv(automation.TWILIO_TOKEN_ENV, "token-secret")
+    monkeypatch.setenv(automation.TWILIO_FROM_ENV, "+12025550123")
+
+    class _Resp:
+        status = 500
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(automation, "_post_request", lambda request: _Resp())
+    spec = _make_spec(
+        tmp_path,
+        webhook_url="https://hooks.example.test/alert",
+        sms_to=["+8613800000000"],
+    )
+    runs = tmp_path / "runs"
+    dataset = Path(spec.dataset_path)
+    base = datetime(2026, 11, 17, tzinfo=UTC)
+    for value in (100, 110, 90):
+        _write_dataset(dataset, value)
+        automation.run_automation(spec, runs, now=base)
+    _write_dataset(dataset, 1000)
+
+    result = automation.run_automation(spec, runs, now=base + timedelta(days=1))
+
+    assert result["notified"] is False
+    assert result["sms_sent"] is False
+    assert result["webhook_status"] == 500
+    assert result["sms_status"] == 500
+    assert "HTTP 500" in result["webhook_error"]
+    assert "HTTP 500" in result["sms_error"]
+    state = json.loads((automation.task_dir(runs, spec.id) / automation.STATE_FILENAME).read_text())
+    assert "HTTP 500" in state["last_webhook_error"]
+    assert "HTTP 500" in state["last_sms_error"]
+
+
 class _RawSMTPServer(threading.Thread):
     """最小 SMTP 服务器（纯 socket）：验证真实 smtplib 握手与邮件内容。
 

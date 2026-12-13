@@ -288,6 +288,26 @@ def test_upload_stream_enforces_dataset_limits(tmp_path, monkeypatch):
     assert "数据规模超过限制" in response.json()["detail"]
 
 
+def test_upload_runs_source_preflight_before_full_load(tmp_path, monkeypatch):
+    _isolate_runtime(tmp_path, monkeypatch)
+
+    def _reject_preflight(self, path, *, max_rows, max_cells):
+        raise ValueError("预检拒绝")
+
+    def _forbidden_load(self, path):
+        raise AssertionError("预检失败后不得进入完整解析")
+
+    monkeypatch.setattr(DataWorkspace, "check_source_limits", _reject_preflight)
+    monkeypatch.setattr(DataWorkspace, "load", _forbidden_load)
+    response = TestClient(api.app).post(
+        "/api/sessions",
+        files={"file": ("data.parquet", b"placeholder", "application/octet-stream")},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "预检拒绝"
+
+
 def test_session_manifest_can_restore_persistent_workspace(tmp_path):
     workspace = DataWorkspace(tmp_path / "runs", session_id="api_restore")
     source = workspace.save_upload("sales.csv", b"region,sales\nEast,100\n")

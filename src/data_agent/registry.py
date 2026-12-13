@@ -248,6 +248,8 @@ class SessionRegistry:
         # 指向即将被删除目录的 record（H9 竞态修复）。
         self._deleting: set[str] = set()
         self._lock = threading.RLock()
+        # 对象存储网络 I/O 不持有全局注册表锁，但同一会话必须串行上传。
+        self._storage_sync_locks: dict[str, threading.Lock] = {}
         self.runs_dir = runs_dir.resolve()
         self.max_sessions = max_sessions
         self.ttl_seconds = ttl_hours * 3600
@@ -353,12 +355,17 @@ class SessionRegistry:
         temporary.replace(target)
 
     def _sync_storage(self, session_id: str, root: Path) -> None:
-        try:
-            self.storage.sync_session(session_id, root)
-        except Exception:
-            # Object storage is a durability layer; it must not turn a valid
-            # upload or completed analysis into a 500 when the provider is down.
-            logger.exception("Session storage sync failed for %s", session_id)
+        # persist/create/import 都可能从并发线程进入；仅串行化同会话上传，
+        # 不同会话仍可并行，且不在网络 I/O 期间持有注册表全局锁。
+        with self._lock:
+            sync_lock = self._storage_sync_locks.setdefault(session_id, threading.Lock())
+        with sync_lock:
+            try:
+                self.storage.sync_session(session_id, root)
+            except Exception:
+                # Object storage is a durability layer; it must not turn a valid
+                # upload or completed analysis into a 500 when the provider is down.
+                logger.exception("Session storage sync failed for %s", session_id)
 
     def persist(self, session_id: str, record: SessionRecord) -> None:
         with self._lock:

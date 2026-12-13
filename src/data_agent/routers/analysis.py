@@ -310,12 +310,12 @@ def analyze(session_id: str, request: AnalyzeRequest) -> dict[str, Any]:
     if not api.analysis_slots.acquire(blocking=False):
         record.run_lock.release()
         raise HTTPException(status_code=429, detail="当前服务正在处理其他分析，请稍后再试。")
-    record.cancel_event.clear()
-    record.set_running()
-    record.current_task = request.task
-    record.metrics_snapshot = _snapshot_metrics(record.workspace.root)
-    record.update_kernel(objective=request.task, status="running", current_node="run")
     try:
+        record.cancel_event.clear()
+        record.set_running()
+        record.current_task = request.task
+        record.metrics_snapshot = _snapshot_metrics(record.workspace.root)
+        record.update_kernel(objective=request.task, status="running", current_node="run")
         agent = api.DataAnalysisAgent(record.workspace, settings, cancel_event=record.cancel_event)
         result = agent.run(request.task, history=history, resume_from=request.resume_from)
         # 在持有 run_lock 的窗口内完成 chat/last_result/persist，避免另一线程
@@ -373,30 +373,9 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
     if not api.analysis_slots.acquire(blocking=False):
         record.run_lock.release()
         raise HTTPException(status_code=429, detail="当前服务正在处理其他分析，请稍后再试。")
-    record.cancel_event.clear()
-    record.set_running()
-    record.current_task = request.task
-    record.metrics_snapshot = _snapshot_metrics(record.workspace.root)
-
-    # 会话级内核：新分析从干净快照开始；断点续跑用注入的 plan/completed 播种，
-    # 让前端在首帧之前就能显示"正在恢复/已有计划"。
-    resume = request.resume_from or {}
-    record.update_kernel(
-        objective=str(resume.get("objective") or request.task),
-        plan=list(resume.get("plan") or []),
-        plan_source="resume" if resume.get("plan") else "",
-        completed_steps=list(resume.get("completed_steps") or []),
-        current_node="",
-        status="running",
-        tool_trace=[],
-        phase_timings={},
-    )
-
     # 并发槽与 run_lock 的释放必须**幂等**：worker 的 finally 与 SSE 生成器的
     # finally 都可能走到释放逻辑（客户端在 worker.start() 前后断开的时序不同），
-    # 两次 release 会抛 "Semaphore released too many times"，把并发计数搞坏
-    # （之后的分析要么被误拒、要么超出并发上限）。实测在 CI 日志里刷出一堆
-    # 未捕获异常，就是这个竞态。
+    # 两次 release 会抛 "Semaphore released too many times"，把并发计数搞坏。
     resources_released = threading.Event()
 
     def _release_resources() -> None:
@@ -411,6 +390,39 @@ async def analyze_stream(session_id: str, request: AnalyzeRequest) -> StreamingR
             record.run_lock.release()
         except RuntimeError:  # pragma: no cover - 同上
             logger.warning("run_lock 重复释放（已忽略） session=%s", session_id)
+
+    # 从拿到两把锁开始，所有同步初始化都必须受 finally 保护。尤其指标快照
+    # 会读取磁盘并可能抛 OSError/ValueError，不能在工作线程创建前泄漏资源。
+    setup_complete = False
+    try:
+        record.cancel_event.clear()
+        record.set_running()
+        record.current_task = request.task
+        record.metrics_snapshot = _snapshot_metrics(record.workspace.root)
+
+        # 会话级内核：新分析从干净快照开始；断点续跑用注入的 plan/completed 播种，
+        # 让前端在首帧之前就能显示"正在恢复/已有计划"。
+        resume = request.resume_from or {}
+        record.update_kernel(
+            objective=str(resume.get("objective") or request.task),
+            plan=list(resume.get("plan") or []),
+            plan_source="resume" if resume.get("plan") else "",
+            completed_steps=list(resume.get("completed_steps") or []),
+            current_node="",
+            status="running",
+            tool_trace=[],
+            phase_timings={},
+        )
+        setup_complete = True
+    finally:
+        if not setup_complete:
+            try:
+                record.current_task = ""
+                record.cancel_event.clear()
+                if record.analysis_status == "running":
+                    record.set_finished("failed")
+            finally:
+                _release_resources()
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE)

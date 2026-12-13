@@ -157,3 +157,87 @@ def test_validate_code_rejects_forbidden_names() -> None:
     ):
         with pytest.raises(ValueError):
             _validate_code(code)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "result = df.query(\"@pd.io.common.os.path.exists('x')\")",
+        "result = df.query(\"@pd.io.common.os.system('echo pwned') == 0\")",
+        "result = df.query(\"@pd.io.common.os.popen('whoami').read() == '')\")",
+        "result = df.query(\"@np.load('secret.npy') == 1\")",
+        "result = df.query(expr=\"@pd.compat.os.system('echo pwned')\")",
+        "result = df.query('a.__class__ == 1')",
+        "result = df.query('a.str.len() > 1')",
+        "result = df.query('abs(a) > 1')",
+        "expression = 'a > 1'\nresult = df.query(expression)",
+        "result = df.query(f'a > {1}')",
+        "query = df.query\nresult = query('a > 1')",
+        "result = pd.DataFrame.query(df, 'a > 1')",
+        "result = df.eval('a + 1')",
+    ],
+)
+def test_validate_code_rejects_unaudited_secondary_evaluation(code: str) -> None:
+    with pytest.raises(ValueError, match="query|eval|危险属性"):
+        _validate_code(code)
+
+
+def test_query_expression_allows_static_column_operations() -> None:
+    import pandas as pd
+
+    from data_agent.sandbox_runtime import run_user_code
+
+    code = "result = df.query('a > 1 and b in [2, 3]')"
+    _validate_code(code)
+    payload = run_user_code(code, pd.DataFrame({"a": [1, 2, 3], "b": [2, 3, 1]}))
+    records = payload["result"]["records"].to_dict("records")
+    assert records == [{"a": 2, "b": 3}]
+
+def test_process_tree_rss_includes_root_and_recursive_children(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from data_agent.tools import _sandbox
+
+    child = SimpleNamespace(pid=2, memory_info=lambda: SimpleNamespace(rss=200))
+    recursive_flags: list[bool] = []
+
+    def _children(*, recursive: bool):
+        recursive_flags.append(recursive)
+        return [child]
+
+    root = SimpleNamespace(
+        pid=1,
+        children=_children,
+        memory_info=lambda: SimpleNamespace(rss=100),
+    )
+    monkeypatch.setattr(_sandbox.psutil, "Process", lambda _pid: root)
+
+    processes = _sandbox._snapshot_process_tree(SimpleNamespace(pid=1))
+
+    assert recursive_flags == [True]
+    assert _sandbox._process_tree_rss(processes) == 300
+
+
+def test_kill_process_still_kills_tracked_worker_after_launcher_exit(monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from data_agent.tools import _sandbox
+
+    launcher = Mock()
+    launcher.pid = 1
+    launcher.poll.return_value = 0
+    worker = Mock()
+    worker.pid = 2
+    wait_procs = Mock()
+    monkeypatch.setattr(
+        _sandbox.psutil,
+        "Process",
+        Mock(side_effect=_sandbox.psutil.NoSuchProcess(1)),
+    )
+    monkeypatch.setattr(_sandbox.psutil, "wait_procs", wait_procs)
+
+    _sandbox._kill_process(launcher, {2: worker})
+
+    launcher.kill.assert_not_called()
+    worker.kill.assert_called_once_with()
+    wait_procs.assert_called_once_with([worker], timeout=5)

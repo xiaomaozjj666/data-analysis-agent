@@ -184,6 +184,9 @@ async def create_session(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
         )
         if saved.stat().st_size == 0:
             raise ValueError("上传文件为空。")
+        workspace.check_source_limits(
+            saved, max_rows=settings.max_rows, max_cells=settings.max_cells
+        )
         workspace.load(saved)
         rows, columns = len(workspace.dataframe), len(workspace.dataframe.columns)
         if rows > settings.max_rows or rows * columns > settings.max_cells:

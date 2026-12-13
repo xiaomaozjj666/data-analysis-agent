@@ -45,6 +45,8 @@ _SANDBOX_MEMORY_LIMIT_MB = 2048
 _SANDBOX_MEMORY_LIMIT_BYTES = _SANDBOX_MEMORY_LIMIT_MB * 1024 * 1024
 _SANDBOX_STDOUT_MAX_CHARS = 4_000
 _SANDBOX_CODE_MAX_CHARS = 6_000
+_SANDBOX_RESULT_MAX_BYTES = 64 * 1024
+_SANDBOX_STDERR_MAX_BYTES = 4_096
 
 _CHILD_EXCEPTIONS: dict[str, type[BaseException]] = {
     "TimeoutError": TimeoutError,
@@ -61,21 +63,81 @@ _CHILD_EXCEPTIONS: dict[str, type[BaseException]] = {
 }
 
 
-def _kill_process(proc: subprocess.Popen[bytes]) -> None:
-    if proc.poll() is not None:
-        return
-    workers = []
-    if sys.platform == "win32":
-        # venv 的启动器可能先退出，真正的解释器还持有临时工作目录。
-        with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
-            workers = psutil.Process(proc.pid).children()
-    proc.kill()
+def _snapshot_process_tree(
+    proc: subprocess.Popen[bytes],
+    tracked: dict[int, psutil.Process] | None = None,
+    *,
+    recursive: bool = True,
+) -> list[psutil.Process]:
+    """返回根进程与后代，并保留监控期间已经发现过的 PID。"""
+    processes = dict(tracked or {})
     try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.wait()
+        root = psutil.Process(proc.pid)
+        # 根 PID 以 Popen 为准；不能直接相信替身对象的 pid 属性。
+        processes[proc.pid] = root
+        children = getattr(root, "children", lambda **_kwargs: [])
+        found = children(recursive=True) if recursive else children()
+        for child in found:
+            child_pid = getattr(child, "pid", None)
+            processes[child_pid if isinstance(child_pid, int) else id(child)] = child
+    except Exception:
+        # psutil 不可用时仍保留 subprocess 超时护栏；可用时按整棵树持续采样。
+        pass
+    if tracked is not None:
+        tracked.update(processes)
+    return list(processes.values())
+
+
+def _process_tree_rss(processes: list[psutil.Process]) -> int:
+    """保守汇总整棵树 RSS；单个 PID 消失不影响其余进程。"""
+    total = 0
+    for process in processes:
+        try:
+            total += process.memory_info().rss
+        except (psutil.Error, OSError):
+            continue
+    return total
+
+
+def _process_is_running(process: psutil.Process) -> bool:
+    try:
+        return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+    except (psutil.Error, OSError):
+        return False
+
+
+def _kill_process(
+    proc: subprocess.Popen[bytes],
+    tracked: dict[int, psutil.Process] | None = None,
+) -> None:
+    """有界终止根进程和全部已发现后代，包括启动器已退出的情况。"""
+    root_running = proc.poll() is None
+    if not root_running and tracked is None:
+        return
+    observed = tracked if tracked is not None else {}
+    workers = [
+        worker
+        for worker in _snapshot_process_tree(
+            proc,
+            observed,
+            # 保留 Windows 直接调用时的启动器兼容路径；实际监控总会传 tracked，
+            # 因而使用递归进程树，不能让孙子进程逃逸。
+            recursive=tracked is not None or sys.platform != "win32",
+        )
+        if worker is not observed.get(proc.pid) and getattr(worker, "pid", None) != proc.pid
+    ]
+    if root_running:
+        with suppress(OSError):
+            proc.kill()
+    for worker in workers:
+        with suppress(psutil.Error, OSError, AttributeError):
+            worker.kill()
+    if root_running:
+        with suppress(subprocess.TimeoutExpired, OSError):
+            proc.wait(timeout=5)
     if workers:
-        psutil.wait_procs(workers, timeout=5)
+        with suppress(psutil.Error, OSError):
+            psutil.wait_procs(workers, timeout=5)
 
 
 _QUOTED_TOKEN_RE = re.compile(r"['\"]([^'\"]+)['\"]")
@@ -281,6 +343,18 @@ def _build_child_env(package_root: str) -> dict[str, str]:
     return env
 
 
+def _read_result_bytes(path: Path) -> bytes:
+    """在 JSON 解码前执行有界读取，避免超大结果占满父进程内存。"""
+    with path.open("rb") as handle:
+        raw = handle.read(_SANDBOX_RESULT_MAX_BYTES + 1)
+    if len(raw) > _SANDBOX_RESULT_MAX_BYTES:
+        raise ValueError(
+            f"沙箱结果超过 {_SANDBOX_RESULT_MAX_BYTES} 字节限制。"
+            "请先聚合、筛选或减少字符串与嵌套结果。"
+        )
+    return raw
+
+
 def _execute_in_subprocess(code: str, frame: Any) -> dict[str, Any]:
     """把代码和 DataFrame 副本交给子进程，超时或超内存则杀掉。"""
     with tempfile.TemporaryDirectory(prefix="data-agent-sandbox-") as tmp:
@@ -310,28 +384,32 @@ def _execute_in_subprocess(code: str, frame: Any) -> dict[str, Any]:
             env=child_env,
         )
         deadline = time.monotonic() + float(_SANDBOX_TIMEOUT_SECONDS)
-        child_ps = None
-        try:
-            child_ps = psutil.Process(proc.pid)
-        except Exception:
-            child_ps = None
-
+        tracked: dict[int, psutil.Process] = {}
         timed_out = False
         memory_exceeded = False
-        while proc.poll() is None:
-            if child_ps is not None:
-                try:
-                    if child_ps.memory_info().rss > _SANDBOX_MEMORY_LIMIT_BYTES:
-                        memory_exceeded = True
-                        _kill_process(proc)
-                        break
-                except Exception:
-                    child_ps = None
-            if time.monotonic() >= deadline:
-                timed_out = True
-                _kill_process(proc)
-                break
-            time.sleep(0.05)
+        try:
+            while True:
+                processes = _snapshot_process_tree(proc, tracked)
+                if _process_tree_rss(processes) > _SANDBOX_MEMORY_LIMIT_BYTES:
+                    memory_exceeded = True
+                    _kill_process(proc, tracked)
+                    break
+                root_running = proc.poll() is None
+                descendants_running = any(
+                    _process_is_running(process)
+                    for process in processes
+                    if getattr(process, "pid", proc.pid) != proc.pid
+                )
+                if not root_running and not descendants_running:
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    _kill_process(proc, tracked)
+                    break
+                time.sleep(0.05)
+        finally:
+            if proc.poll() is None:
+                _kill_process(proc, tracked)
 
         if memory_exceeded:
             raise MemoryError(
@@ -348,9 +426,10 @@ def _execute_in_subprocess(code: str, frame: Any) -> dict[str, Any]:
                 "or pre-aggregate df before computing."
             )
         if not out_path.is_file():
-            stderr = (proc.stderr.read() if proc.stderr else b"").decode("utf-8", "replace")
+            stderr_bytes = proc.stderr.read(_SANDBOX_STDERR_MAX_BYTES) if proc.stderr else b""
+            stderr = stderr_bytes.decode("utf-8", "replace")
             raise RuntimeError(f"沙箱子进程异常退出（code={proc.returncode}）。{stderr[-500:]}")
-        payload = json.loads(out_path.read_text(encoding="utf-8"))
+        payload = json.loads(_read_result_bytes(out_path).decode("utf-8"))
         if payload.get("status") == "error":
             cols = [str(c) for c in getattr(frame, "columns", [])]
             _raise_child_error(payload, available_columns=cols)

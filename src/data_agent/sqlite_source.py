@@ -311,7 +311,7 @@ def read_default_table(path: str | Path) -> tuple[pd.DataFrame, list[str]]:
             )
         quoted = _quote_identifier(default_table)
         table_rows = count_rows(connection, default_table)
-        if table_rows > DEFAULT_LOAD_MAX_ROWS:
+        if table_rows < 0 or table_rows > DEFAULT_LOAD_MAX_ROWS:
             try:
                 frame = pd.read_sql_query(
                     f"SELECT * FROM {quoted} ORDER BY rowid LIMIT {DEFAULT_LOAD_MAX_ROWS}",
@@ -322,10 +322,16 @@ def read_default_table(path: str | Path) -> tuple[pd.DataFrame, list[str]]:
                     f"SELECT * FROM {quoted} LIMIT {DEFAULT_LOAD_MAX_ROWS}",
                     connection,
                 )
-            warnings.append(
-                f"「{default_table}」表约有 {table_rows} 行，默认只载入前 {DEFAULT_LOAD_MAX_ROWS:,} 行作为活动数据集，"
-                "避免整表进内存。全量分析请用 query_database 先聚合或过滤，再 adopt=true。"
-            )
+            if table_rows < 0:
+                warnings.append(
+                    f"「{default_table}」表行数统计超时，默认只载入前 {DEFAULT_LOAD_MAX_ROWS:,} 行，"
+                    "避免未知规模整表进内存。全量分析请用 query_database 先聚合或过滤。"
+                )
+            else:
+                warnings.append(
+                    f"「{default_table}」表约有 {table_rows} 行，默认只载入前 {DEFAULT_LOAD_MAX_ROWS:,} 行作为活动数据集，"
+                    "避免整表进内存。全量分析请用 query_database 先聚合或过滤，再 adopt=true。"
+                )
         else:
             frame = pd.read_sql_query(f"SELECT * FROM {quoted}", connection)
         warnings.append(
