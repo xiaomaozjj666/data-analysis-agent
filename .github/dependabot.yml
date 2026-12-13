@@ -2,7 +2,9 @@ version: 2
 updates:
   # Python 依赖（pyproject.toml）。dev extra 单独成组，避免测试工具淹没运行时依赖。
   # numpy / scipy 在更新器生成新文件时反复触发 "Expected content to change!"；
-  # 对这两包跳过自动 PR，后续由人工批量升级跟进，其余依赖仍按周更新。
+  # scikit-learn >= 1.10 要求 Python >= 3.12，在 requires-python = ">=3.11,<3.14"
+  # 下被过滤回 1.9.1 时也会触发同样的 "Expected content to change!" 崩溃；
+  # 对上述包跳过不兼容的自动 PR，其余依赖仍按周更新。
   - package-ecosystem: pip
     directory: "/"
     schedule:
@@ -37,6 +39,9 @@ updates:
           - "version-update:semver-patch"
           - "version-update:semver-minor"
           - "version-update:semver-major"
+      - dependency-name: "scikit-learn"
+        versions:
+          - ">= 1.10"
     labels:
       - dependencies
 
