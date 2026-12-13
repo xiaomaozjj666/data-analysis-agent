@@ -1,6 +1,9 @@
 /// <reference types="vitest/globals" />
 import "@testing-library/jest-dom/vitest";
-import { render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import PlotlyThumb, { simplifyPlotlyForThumb } from "../PlotlyThumb";
 
@@ -13,10 +16,11 @@ class ResizeObserverMock {
 globalThis.ResizeObserver = ResizeObserverMock as unknown as typeof ResizeObserver;
 
 const plotlyModule = {
-  newPlot: vi.fn(async () => undefined),
-  react: vi.fn(async () => undefined),
+  newPlot: vi.fn(async (_el: HTMLElement, _data?: unknown[], _layout?: Record<string, unknown>, _config?: Record<string, unknown>) => undefined),
+  react: vi.fn(async (_el: HTMLElement, _data?: unknown[], _layout?: Record<string, unknown>, _config?: Record<string, unknown>) => undefined),
   purge: vi.fn(),
   Plots: { resize: vi.fn() },
+  Fx: { unhover: vi.fn() },
 };
 vi.mock("plotly.js-dist-min", () => ({ default: plotlyModule }));
 
@@ -409,6 +413,7 @@ describe("PlotlyThumb component", () => {
     plotlyModule.newPlot.mockClear();
     plotlyModule.react.mockClear();
     plotlyModule.purge.mockClear();
+    plotlyModule.Fx.unhover.mockClear();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -551,18 +556,21 @@ describe("PlotlyThumb component", () => {
     );
     expect((scatter.data[0] as { mode: string; marker: { size: number[] } }).mode).toBe("markers");
     expect((scatter.data[0] as { text?: unknown }).text).toBeUndefined();
+    expect((scatter.data[0] as { hovertext?: unknown }).hovertext).toEqual(["A", "B"]);
     expect((scatter.data[0] as { marker: { size: number[] } }).marker.size).toEqual([9.6, 13]);
     expect((scatter.data[1] as { visible: boolean }).visible).toBe(false);
 
     const geo = simplifyPlotlyForThumb(
       {
-        data: [{ type: "scattergeo", lat: [31], lon: [121], marker: { size: [36], showscale: true, colorbar: { title: "CII" } } }],
+        data: [{ type: "scattergeo", lat: [31], lon: [121], text: ["上海港"], marker: { size: [36], showscale: true, colorbar: { title: "CII" } } }],
         layout: { geo: { bgcolor: "#fbfaf5" } },
       },
       true,
     );
-    const geoTrace = geo.data[0] as { showscale: boolean; marker: { size: number[]; showscale: boolean; colorbar?: unknown } };
+    const geoTrace = geo.data[0] as { showscale: boolean; text?: unknown; hovertext?: unknown; marker: { size: number[]; showscale: boolean; colorbar?: unknown } };
     expect(geoTrace.showscale).toBe(false);
+    expect(geoTrace.text).toBeUndefined();
+    expect(geoTrace.hovertext).toEqual(["上海港"]);
     expect(geoTrace.marker.showscale).toBe(false);
     expect(geoTrace.marker.colorbar).toBeUndefined();
     expect(geoTrace.marker.size).toEqual([10]);
@@ -642,5 +650,137 @@ describe("PlotlyThumb component", () => {
     );
     expect((multiAxisRes.layout.yaxis2 as Record<string, unknown>).title).toBeUndefined();
     expect((multiAxisRes.layout.yaxis2 as Record<string, unknown>).gridcolor).toBe("#39435c");
+  });
+
+  it("renders a zero-overlap Side-Wing portal tooltip on plotly_hover and clears cleanly on unhover/leave/click/scroll", async () => {
+    type Listener = (payload?: unknown) => void;
+    const listeners = new Map<string, Set<Listener>>();
+    const emit = (event: string, payload?: unknown) => {
+      for (const fn of listeners.get(event) ?? []) fn(payload);
+    };
+
+    const hostRect = {
+      left: 360,
+      right: 571,
+      top: 180,
+      bottom: 312,
+      width: 211,
+      height: 132,
+      x: 360,
+      y: 180,
+      toJSON: () => ({}),
+    } as DOMRect;
+
+    plotlyModule.newPlot.mockImplementationOnce(async (el: HTMLElement) => {
+      const graphEl = el as HTMLElement & {
+        on?: (ev: string, fn: Listener) => void;
+        removeListener?: (ev: string, fn: Listener) => void;
+        calcdata?: unknown[];
+      };
+      graphEl.on = (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev)!.add(fn);
+      };
+      graphEl.removeListener = (ev, fn) => {
+        listeners.get(ev)?.delete(fn);
+      };
+      graphEl.calcdata = [
+        [{ min: 98.1, lf: 98.1, q1: 389.05, med: 571.6, q3: 889.125, uf: 1637.4, max: 11928.3 }],
+      ];
+      vi.spyOn(el, "getBoundingClientRect").mockReturnValue(hostRect);
+    });
+
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+    try {
+      const { container } = render(
+        <PlotlyThumb previewUrl="/api/sessions/x/artifacts/03_latency.html/preview" alt="各模型延迟箱线图" />,
+      );
+      await waitFor(() => expect(plotlyModule.newPlot).toHaveBeenCalledTimes(1));
+
+      // 触发 7 点水平箱线图悬停爆发 → 仅渲染 1 张紧凑侧翼卡且位于 document.body，不与迷你画布重叠
+      act(() => {
+        emit("plotly_hover", {
+          event: { clientX: 460, clientY: 240 },
+          points: [98.1, 98.1, 389.05, 571.6, 889.125, 1637.4, 11928.3].map((x) => ({
+            curveNumber: 0,
+            pointNumber: 0,
+            hoverOnBox: true,
+            x,
+            y: "gpt-4.1-mini",
+            data: { type: "box", name: "gpt-4.1-mini", orientation: "h" },
+            fullData: { line: { color: "#4E79A7" } },
+          })),
+        });
+      });
+
+      const tip = document.body.querySelector<HTMLElement>(".plotly-thumb-tooltip");
+      expect(tip).toBeTruthy();
+      expect(container.contains(tip)).toBe(false); // 挂载在 body Portal，绝不被卡片 overflow:hidden 裁切
+      expect(tip?.getAttribute("data-placement")).toBe("right");
+      expect(tip?.textContent).toContain("gpt-4.1-mini");
+      expect(tip?.textContent).toContain("中位");
+      expect(tip?.textContent).toContain("571.6");
+      expect(tip?.textContent).toContain("Q1–Q3");
+      expect(tip?.textContent).toContain("389.05 – 889.13");
+      expect(tip?.textContent).toContain("98.1 – 11,928.3");
+      // 零遮挡断言：浮窗左边界严格位于 hostRect.right 之外（overlapW = 0）
+      expect(parseFloat(tip!.style.left)).toBeGreaterThanOrEqual(hostRect.right + 10);
+
+      // plotly_unhover 清理
+      act(() => emit("plotly_unhover"));
+      expect(document.body.querySelector(".plotly-thumb-tooltip")).toBeNull();
+
+      // mouseLeave 清理并调用 Plotly.Fx.unhover
+      act(() => {
+        emit("plotly_hover", {
+          event: { clientY: 220 },
+          points: [{ curveNumber: 0, x: 1, y: 2, data: { type: "scatter", name: "系列A" } }],
+        });
+      });
+      expect(document.body.querySelector(".plotly-thumb-tooltip")).toBeTruthy();
+      const thumbEl = container.querySelector(".plotly-thumb")!;
+      fireEvent.mouseLeave(thumbEl);
+      expect(document.body.querySelector(".plotly-thumb-tooltip")).toBeNull();
+      expect(plotlyModule.Fx.unhover).toHaveBeenCalledTimes(1);
+
+      // 点击打开预览弹窗前立即收起
+      act(() => {
+        emit("plotly_hover", {
+          event: { clientY: 220 },
+          points: [{ curveNumber: 0, x: 1, y: 2, data: { type: "scatter", name: "系列A" } }],
+        });
+      });
+      expect(document.body.querySelector(".plotly-thumb-tooltip")).toBeTruthy();
+      fireEvent.click(thumbEl);
+      expect(document.body.querySelector(".plotly-thumb-tooltip")).toBeNull();
+
+      // 滚动页面时立即收起
+      act(() => {
+        emit("plotly_hover", {
+          event: { clientY: 220 },
+          points: [{ curveNumber: 0, x: 1, y: 2, data: { type: "scatter", name: "系列A" } }],
+        });
+      });
+      expect(document.body.querySelector(".plotly-thumb-tooltip")).toBeTruthy();
+      fireEvent.scroll(window);
+      expect(document.body.querySelector(".plotly-thumb-tooltip")).toBeNull();
+
+      // 主题切换触发 react 时先解绑旧监听器，不产生重复监听
+      document.documentElement.dataset.theme = "dark";
+      await waitFor(() => expect(plotlyModule.react).toHaveBeenCalledTimes(1));
+      expect(listeners.get("plotly_hover")?.size).toBe(1);
+      expect(listeners.get("plotly_unhover")?.size).toBe(1);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: origInnerWidth, configurable: true });
+    }
+  });
+
+  it("suppresses Plotly native .hoverlayer in thumbnail preview CSS only", () => {
+    const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../styles/artifacts.css");
+    const css = readFileSync(cssPath, "utf8");
+    expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*visibility:\s*hidden\s*!important/);
+    expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*opacity:\s*0\s*!important/);
+    expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*pointer-events:\s*none\s*!important/);
   });
 });

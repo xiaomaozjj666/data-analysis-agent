@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { pickChartIcon } from "../constants";
 import { fetchJsonWithTimeout } from "../utils/api";
 import useInView from "../hooks/useInView";
@@ -10,6 +11,16 @@ import {
   readPlotlyColorscales,
   type DensityColorscale,
 } from "./densityThumb";
+import {
+  buildPlotlyThumbTooltip,
+  computeSideWingPosition,
+  extractAxisLabels,
+  resolveHoverAnchorY,
+  type PlotlyAxisLabels,
+  type PlotlyHoverEvent,
+  type PlotlyTooltipContent,
+  type WingTooltipPosition,
+} from "./plotlyThumbTooltip";
 
 interface PlotlyThumbProps {
   /** 图表 preview_url，用于推导 plotly-json 地址与点击预览回调。 */
@@ -254,6 +265,9 @@ function simplifyNonDensityTraces(
     if (record.type === "scattergeo" || record.type === "choropleth") {
       const copy: Record<string, unknown> = { ...record, showscale: false };
       delete copy.colorbar;
+      if (record.hovertext === undefined && record.text !== undefined) {
+        copy.hovertext = record.text;
+      }
       delete copy.text;
       const marker = asRecord(record.marker);
       if (marker) {
@@ -340,6 +354,9 @@ function simplifyNonDensityTraces(
           return { ...record, visible: false };
         }
         copy = { ...record, mode: parts.join("+") };
+        if (record.hovertext === undefined && record.text !== undefined) {
+          copy.hovertext = record.text;
+        }
         delete copy.text;
         delete copy.texttemplate;
       }
@@ -593,11 +610,25 @@ export function simplifyPlotlyForThumb(
   return { data, layout };
 }
 
+interface PlotlyGraphElement extends HTMLDivElement {
+  on?: (event: string, listener: (payload: PlotlyHoverEvent) => void) => void;
+  removeListener?: (event: string, listener: (payload: PlotlyHoverEvent) => void) => void;
+  calcdata?: unknown[];
+}
+
+interface ActiveThumbTooltip {
+  content: PlotlyTooltipContent;
+  anchorY: number;
+}
+
+const DEFAULT_TOOLTIP_SIZE = { width: 176, height: 74 };
+
 // Plotly 卡片的内联交互迷你图：卡片的静态 PNG 缩略图（kaleido 渲染）
 // 悬停没有任何反应——与 ECharts 卡片体验割裂。此处 fetch 后端
-// plotly-json，懒加载 plotly.js（与预览 iframe 同版本 v3.7.0）原地
-// 渲染迷你图，悬停即可查看数据点；失败（无数据文件/损坏）时回退到
-// 原有 PNG 缩略图，保证任何情况下卡片都有内容。
+// plotly-json，懒加载 plotly.js（与预览 iframe 同版本）原地
+// 渲染迷你图，悬停时抑制 Plotly 原生 SVG .hoverlayer（避免箱线图等
+// 爆出 6-7 个旋转黑框盖满卡片），改为与 ECharts 对齐的零遮挡侧翼提示卡；
+// 失败（无数据文件/损坏）时回退到原有 PNG 缩略图，保证任何情况下卡片都有内容。
 const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, alt }: PlotlyThumbProps) {
   // 容器同时承担可见性观测：进入视口才拉取数据并初始化图表，离开视口
   // purge 释放实例（重新进入时用已缓存的 figure 重绘，不再发请求）。
@@ -609,12 +640,20 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
   const loadedUrlRef = useRef<string | null>(null);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === "dark");
   // 已用 newPlot 初始化过；主题切换时改用 react 原地换肤，不重建 DOM
-  const renderedRef = useRef<HTMLDivElement | null>(null);
+  const renderedRef = useRef<PlotlyGraphElement | null>(null);
   const plotlyRef = useRef<{ Fx?: { unhover?: (el: HTMLElement) => void } } | null>(null);
+  const axisLabelsRef = useRef<PlotlyAxisLabels>({});
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const [tooltip, setTooltip] = useState<ActiveThumbTooltip | null>(null);
+  const [tooltipPos, setTooltipPos] = useState<WingTooltipPosition | null>(null);
 
-  // 保留缩略图悬停读数交互，但在移出卡片或点击打开完整弹窗时立刻清理 hover 浮层，
-  // 避免关闭预览弹窗后卡片上残留悬停提示框。
-  const clearHover = () => {
+  axisLabelsRef.current = extractAxisLabels(figure?.layout);
+
+  // 保留缩略图悬停读数交互，但在移出卡片或点击打开完整弹窗时立刻清理侧翼提示与 Plotly hover 状态，
+  // 避免关闭预览弹窗或滚动页面后卡片上残留悬停提示框。
+  const clearHover = useCallback(() => {
+    setTooltip(null);
+    setTooltipPos(null);
     const el = renderedRef.current;
     const unhover = plotlyRef.current?.Fx?.unhover;
     if (!el || typeof unhover !== "function") return;
@@ -623,7 +662,7 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
     } catch {
       /* ignore */
     }
-  };
+  }, []);
 
   // previewUrl 变更时清掉旧 figure 与失败状态，避免切换产物后继续渲染上一张图；
   // 同一 previewUrl 进出视口时直接复用已缓存的 figure，不重复请求。
@@ -634,6 +673,8 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
       setFigure(null);
       setFailed(false);
       setFallbackFailed(false);
+      setTooltip(null);
+      setTooltipPos(null);
     }
     if (!inView) return;
     if (loadedUrlRef.current === previewUrl) return;
@@ -663,10 +704,51 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
     return () => observer.disconnect();
   }, []);
 
+  // 滚动或窗口尺寸变化时立即收起侧翼提示，避免浮窗与原缩略图脱节
+  useEffect(() => {
+    if (!tooltip) return;
+    const dismiss = () => {
+      setTooltip(null);
+      setTooltipPos(null);
+    };
+    window.addEventListener("scroll", dismiss, { capture: true, passive: true });
+    window.addEventListener("resize", dismiss, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [tooltip]);
+
+  // 渲染前同步测量实际提示卡宽高与缩略画布位置，停靠到零遮挡侧翼（overlapW = 0）
+  useLayoutEffect(() => {
+    if (!tooltip) {
+      setTooltipPos(null);
+      return;
+    }
+    const host = containerRef.current;
+    if (!host) return;
+    const hostRect = host.getBoundingClientRect();
+    const tipRect = tooltipRef.current?.getBoundingClientRect();
+    const tipSize =
+      tipRect && tipRect.width > 0 && tipRect.height > 0
+        ? { width: tipRect.width, height: tipRect.height }
+        : DEFAULT_TOOLTIP_SIZE;
+    setTooltipPos(
+      computeSideWingPosition({
+        hostRect,
+        tipSize,
+        anchorY: tooltip.anchorY,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      }),
+    );
+  }, [tooltip, theme, containerRef]);
+
   // 渲染 / 换肤 / 释放：figure 就绪且在视口内 → newPlot（首次）或
   // react（主题切换，保留悬停状态）；离开视口 → purge 释放实例。
   useEffect(() => {
     if (!figure || failed || !inView) {
+      setTooltip(null);
+      setTooltipPos(null);
       if (!inView && renderedRef.current) {
         renderedRef.current = null;
         void import("plotly.js-dist-min")
@@ -679,11 +761,32 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
       return;
     }
     let disposed = false;
+    let boundEl: PlotlyGraphElement | null = null;
+    const handleHover = (event: PlotlyHoverEvent) => {
+      if (disposed || !boundEl) return;
+      const content = buildPlotlyThumbTooltip(event, {
+        calcdata: boundEl.calcdata,
+        axisLabels: axisLabelsRef.current,
+      });
+      if (!content) {
+        setTooltip(null);
+        return;
+      }
+      const hostRect = boundEl.getBoundingClientRect();
+      const anchorY = resolveHoverAnchorY(event, hostRect);
+      setTooltip({ content, anchorY });
+    };
+    const handleUnhover = () => {
+      if (disposed) return;
+      setTooltip(null);
+      setTooltipPos(null);
+    };
+
     (async () => {
       try {
         const Plotly = (await import("plotly.js-dist-min")).default;
         plotlyRef.current = Plotly as unknown as { Fx?: { unhover?: (el: HTMLElement) => void } };
-        const el = containerRef.current;
+        const el = containerRef.current as PlotlyGraphElement | null;
         if (disposed || !el) return;
         const { data, layout } = simplifyPlotlyForThumb(figure, theme);
         if (renderedRef.current) {
@@ -693,12 +796,23 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
           await Plotly.newPlot(el, data, layout, PLOTLY_CONFIG);
           renderedRef.current = el;
         }
+        if (disposed) return;
+        const target = renderedRef.current ?? el;
+        boundEl = target;
+        if (typeof target.on === "function") {
+          target.on("plotly_hover", handleHover);
+          target.on("plotly_unhover", handleUnhover);
+        }
       } catch {
         if (!disposed) setFailed(true);
       }
     })();
     return () => {
       disposed = true;
+      if (boundEl && typeof boundEl.removeListener === "function") {
+        boundEl.removeListener("plotly_hover", handleHover);
+        boundEl.removeListener("plotly_unhover", handleUnhover);
+      }
     };
   }, [figure, theme, failed, inView, containerRef]);
 
@@ -751,15 +865,66 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
       </div>
     );
   }
+  const initialHostRect = tooltip ? containerRef.current?.getBoundingClientRect() : undefined;
+  const fallbackPosition =
+    tooltip && initialHostRect
+      ? computeSideWingPosition({
+          hostRect: initialHostRect,
+          tipSize: DEFAULT_TOOLTIP_SIZE,
+          anchorY: tooltip.anchorY,
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+        })
+      : null;
+  const activePos = tooltipPos ?? fallbackPosition;
+
   return (
-    <div
-      ref={containerRef}
-      className="plotly-thumb"
-      role="img"
-      aria-label={alt}
-      onMouseLeave={clearHover}
-      onClickCapture={clearHover}
-    />
+    <>
+      <div
+        ref={containerRef}
+        className="plotly-thumb"
+        role="img"
+        aria-label={alt}
+        onMouseLeave={clearHover}
+        onClickCapture={clearHover}
+      />
+      {tooltip &&
+        activePos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={tooltipRef}
+            className="plotly-thumb-tooltip"
+            role="tooltip"
+            data-placement={activePos.placement}
+            style={{ left: `${Math.round(activePos.left)}px`, top: `${Math.round(activePos.top)}px` }}
+          >
+            <div className="plotly-thumb-tooltip-head">
+              {tooltip.content.color && (
+                <span
+                  className="plotly-thumb-tooltip-dot"
+                  style={{ backgroundColor: tooltip.content.color }}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="plotly-thumb-tooltip-title">{tooltip.content.title}</span>
+            </div>
+            {tooltip.content.subtitle && (
+              <div className="plotly-thumb-tooltip-sub">{tooltip.content.subtitle}</div>
+            )}
+            {tooltip.content.rows.length > 0 && (
+              <div className="plotly-thumb-tooltip-rows">
+                {tooltip.content.rows.map((row, idx) => (
+                  <div className="plotly-thumb-tooltip-row" key={`${row.label}-${idx}`}>
+                    {row.label && <span className="plotly-thumb-tooltip-key">{row.label}</span>}
+                    <span className="plotly-thumb-tooltip-val">{row.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 });
 

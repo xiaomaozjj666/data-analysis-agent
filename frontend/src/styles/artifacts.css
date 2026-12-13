@@ -59,10 +59,94 @@
 .echart-thumb-fallback small { color: var(--fg-subtle); font-size: var(--text-xs); font-weight: 500; letter-spacing: 0.02em; }
 
 /* Plotly 交互迷你图：与 ECharts 迷你图同尺寸同画布风格（画布底色由
-   plotly layout 的 paper_bgcolor 决定并随主题切换），悬停可查看数据 */
+   plotly layout 的 paper_bgcolor 决定并随主题切换），悬停由侧翼浮窗呈现，
+   同时抑制缩略图内原生 SVG .hoverlayer（避免箱线图/小提琴图爆出 6-7 个
+   旋转黑框遮挡迷你画布）；全尺寸在线查看弹窗位于独立 iframe 不受影响。 */
 .plotly-thumb { height: calc(100% - 8px); aspect-ratio: 16 / 10; max-width: calc(100% - 8px); border-radius: 4px; background: #fbfaf5; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); overflow: hidden; }
 .plotly-thumb .plotly-graph-div { width: 100% !important; height: 100% !important; }
+.plotly-thumb .hoverlayer { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
 [data-theme="dark"] .plotly-thumb { background: var(--canvas-subtle); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+
+/* Plotly 缩略图零遮挡侧翼提示卡（通过 Portal 挂载到 body，样式与 ECharts 缩略图浮窗保持一致） */
+.plotly-thumb-tooltip {
+  position: fixed;
+  z-index: 9999;
+  max-width: 200px;
+  min-width: 112px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid #d8dce3;
+  background: #ffffff;
+  color: #333a45;
+  font-size: 11px;
+  line-height: 1.38;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+[data-theme="dark"] .plotly-thumb-tooltip {
+  background: #232b3a;
+  border-color: #3a4258;
+  color: #e8ebf0;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+}
+.plotly-thumb-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.plotly-thumb-tooltip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.plotly-thumb-tooltip-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plotly-thumb-tooltip-sub {
+  margin-top: 1px;
+  font-size: 10px;
+  color: #5c6472;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-theme="dark"] .plotly-thumb-tooltip-sub {
+  color: #9ca8bd;
+}
+.plotly-thumb-tooltip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+}
+.plotly-thumb-tooltip-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.plotly-thumb-tooltip-key {
+  color: #5c6472;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+[data-theme="dark"] .plotly-thumb-tooltip-key {
+  color: #9ca8bd;
+}
+.plotly-thumb-tooltip-val {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* 暗色主题：缩略图与深色 UI 融为一体。
    Plotly PNG 是白底静态图，用亮度反转 + 色相补偿转为深色画布
