@@ -33,7 +33,7 @@
 cd frontend; npm run typecheck; npm test; npm run build
 ```
 
-CI 在 `push` 到 `main` 与所有 PR 上执行 `.github/workflows/ci.yml`：后端作业覆盖 Python 3.11/3.12/3.13、`ruff check .`、pytest 与 `--cov-fail-under=97`；前端作业覆盖类型检查、单元测试、生产构建与依赖审计。提交前请按同一组命令自查。
+CI 在 `push` 到 `main` 与所有 PR 上执行 `.github/workflows/ci.yml`：后端作业覆盖 Python 3.11/3.12/3.13、`ruff check .`、pytest 与 `--cov-fail-under=97.8`；前端作业覆盖类型检查、单元测试、生产构建与依赖审计。提交前请按同一组命令自查。
 
 ## 评审规则
 

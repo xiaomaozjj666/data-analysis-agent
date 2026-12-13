@@ -2110,10 +2110,17 @@ def test_density_view_reports_rows_outside_robust_scale(tmp_path):
     assert result["extreme_points"] > 0
     assert result["density_view"]["rows_outside_view"] > 0
     html = Path(result["html"]).read_text(encoding="utf-8")
-    assert "视图外" in html
+    # Plotly 装有 orjson 时在 HTML 脚本里直出 UTF-8 中文；无 orjson 时回退标准库 json
+    # （ensure_ascii=True），会把注释里的 "视图外" 编码为 \u89c6\u56fe\u5916，浏览器解析等价。
+    figure = json.loads(Path(result["plotly_json"]).read_text(encoding="utf-8"))
+    annotation_texts = [
+        str(item.get("text", "")) for item in figure["layout"].get("annotations") or []
+    ]
+    assert any("视图外" in text for text in annotation_texts)
+    assert "视图外" in html or json.dumps("视图外")[1:-1] in html
+    assert "坐标轴范围外" in html
     # 网格没有覆盖范围外的数据，因此不能给"全量视图"这类改轴范围的按钮
     # （切过去只看得到角落一小块）。允许存在"显示抽样原始点"这种 restyle 开关。
-    figure = json.loads(Path(result["plotly_json"]).read_text(encoding="utf-8"))
     for menu in figure["layout"].get("updatemenus") or []:
         for button in menu.get("buttons", []):
             assert button.get("method") != "relayout", "密度图不应出现改轴范围的按钮"

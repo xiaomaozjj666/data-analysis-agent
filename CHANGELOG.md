@@ -7,6 +7,14 @@
 项目自 2026-07 起以 trunk 方式开发（`main` 即最新可用版），本文件从 v1.0.0
 起维护；更早的历史按月份归档在版本条目里。
 
+## [2026-12-13]
+
+### 安全与修复
+
+- **沙箱二级求值审查与资源生命周期收口**：将 `df.query` / `df.eval` 内层表达式纳入 AST 白名单审查，封堵二级求值逃逸链；补齐沙箱子进程树清理、RSS 与输出硬限额；分析锁与全局并发槽改为 `finally` 兜底释放并透传取消异常；上传解析前按格式流式检查行数/单元格/解压后字节规模（防 Office 压缩炸弹），SQLite 未知行数改为 fail-closed；补全只读 SQL 的副作用函数拦截；S3 同步串行化并使用独立临时文件；webhook / Twilio 非 2xx 响应明确记为失败。
+- **密度视图测试兼容无 `orjson` 环境**：上游 `langgraph-sdk 0.4.17` 改用 `meteorjson` 后，CI 环境不再自动安装 `orjson`，`plotly` 回退标准库 `json`（`ensure_ascii=True`）将 HTML 脚本内中文注释转义为 `\uXXXX`。`test_density_view_reports_rows_outside_robust_scale` 改为同时校验解析后的 `figure["layout"]["annotations"]`、HTML 注释（兼容原样 UTF-8 与 JSON ASCII 转义）与正文解读块。
+- **部署与文档口径对齐**：`Dockerfile` 与 `render.yaml` 的 `reportlab` 下限同步为 `>=5.1.3,<6`（与 `pyproject.toml` 一致）；`REVIEW.md` 与 `ci.yml` 注释同步 `--cov-fail-under=97.8` 并清理过时的 `picomatch` 注释；README 测试徽章同步至最新实测数。
+
 ## [2026-11-26]
 
 ### 新增
