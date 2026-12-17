@@ -122,9 +122,57 @@ def _warm_chart_bundles() -> None:
     threading.Thread(target=_warm, name="warm-chart-bundles", daemon=True).start()
 
 
+def _bootstrap_sessions() -> None:
+    """后台执行持久化存储恢复与预置演示会话自动导入（按需触发，不阻塞启动）。
+
+    - 仅当 ``session_storage.persistent`` 为 True 或配置了
+      ``DATA_AGENT_DEMO_MANIFEST_URL`` / ``DATA_AGENT_DEMO_SEED_DIR`` 时才启动后台线程；
+    - 本地开发与单测默认两者均未启用，零网络调用、零后台线程；
+    - 先恢复持久化存储再导入预置演示，保证远端已有演示不会被重复下载。
+    """
+    from data_agent.demo_seed import (  # noqa: PLC0415
+        is_demo_seed_configured,
+        mark_demo_seed_running,
+        seed_demo_sessions,
+    )
+
+    need_restore = bool(session_storage.persistent)
+    need_seed = is_demo_seed_configured()
+    if not need_restore and not need_seed:
+        return
+    if need_seed:
+        mark_demo_seed_running()
+
+    target_registry = registry
+
+    def _run() -> None:
+        log = logging.getLogger("data_agent.api")
+        if need_restore:
+            try:
+                restored = target_registry.restore_all_from_storage()
+                log.info("持久化存储启动恢复完成: restored=%d", restored)
+            except Exception:  # pragma: no cover - 后台恢复失败不影响服务启动
+                log.warning("持久化存储启动恢复失败", exc_info=True)
+        if need_seed:
+            try:
+                status = seed_demo_sessions(target_registry)
+                log.info(
+                    "演示会话自动导入完成: status=%s seeded=%d skipped=%d failed=%d",
+                    status["status"],
+                    len(status["seeded"]),
+                    len(status["skipped"]),
+                    len(status["failed"]),
+                )
+            except Exception:  # pragma: no cover - 后台导入失败不影响服务启动
+                log.warning("演示会话自动导入失败", exc_info=True)
+
+    threading.Thread(target=_run, name="bootstrap-sessions", daemon=True).start()
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     _warm_chart_bundles()
+    _bootstrap_sessions()
     yield
 
 

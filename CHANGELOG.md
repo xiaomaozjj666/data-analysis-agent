@@ -7,6 +7,13 @@
 项目自 2026-07 起以 trunk 方式开发（`main` 即最新可用版），本文件从 v1.0.0
 起维护；更早的历史按月份归档在版本条目里。
 
+## [2026-12-17]
+
+### 新增
+
+- **启动时预置演示会话自动导入（`demo_seed.py`）**：解决 Render Free / 临时容器磁盘重启后精选展示会话被清空的问题。支持 `DATA_AGENT_DEMO_SEED_DIR`（本地 ZIP 目录）与 `DATA_AGENT_DEMO_MANIFEST_URL`（HTTPS JSON 清单，已写入 `render.yaml`），后台非阻塞幂等导入（不覆盖已有会话）；强制 HTTPS-only、初始地址与每跳重定向（最多 5 跳）均经 `getaddrinfo` SSRF 校验、强制 64 位 SHA-256 校验、流式体积上限（清单 256 KB / 单包 32 MB / 解压 512 MB / 成员 10,000）与 zip-slip/符号链接拦截；`GET /api/health` 新增线程安全的 `demo_seed` 状态字段；`demo_*` 会话在 `SessionRegistry._prune_locked` 中免受 TTL 过期与误删保护。
+- **持久化对象存储启动全量恢复**：`SessionStorage` / `LocalSessionStorage` / `S3SessionStorage` 新增 `list_sessions()`（支持 `list_objects_v2` `ContinuationToken` 分页并校验会话 ID 合法性）；`SessionRegistry` 新增 `restore_all_from_storage()`，启用 S3/R2 持久化后端时在 FastAPI lifespan 后台按会话隔离恢复远端归档（单包损坏不影响其余会话）。
+
 ## [2026-12-13]
 
 ### 安全与修复

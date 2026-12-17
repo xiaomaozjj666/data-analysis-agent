@@ -44,4 +44,6 @@ services:
         value: deepseek-flash
       - key: DATA_AGENT_STORAGE_BACKEND
         value: local
+      - key: DATA_AGENT_DEMO_MANIFEST_URL
+        value: https://github.com/xiaomaozjj666/data-analysis-agent/releases/download/showcase-demos-v1/demo-manifest.json
     autoDeploy: true

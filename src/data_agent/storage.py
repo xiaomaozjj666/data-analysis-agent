@@ -16,10 +16,13 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
+
+_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 
 
 class SessionStorage(Protocol):
@@ -29,6 +32,7 @@ class SessionStorage(Protocol):
     - sync_session: 将本地会话目录同步到远端。
     - restore_session: 从远端恢复会话到本地。
     - delete_session: 删除远端会话归档。
+    - list_sessions: 列出远端已持久化的会话 ID。
     - healthcheck: 返回后端健康状态。
     """
 
@@ -40,6 +44,8 @@ class SessionStorage(Protocol):
     def restore_session(self, session_id: str, destination: Path) -> bool: ...
 
     def delete_session(self, session_id: str) -> None: ...
+
+    def list_sessions(self) -> list[str]: ...
 
     def healthcheck(self) -> dict[str, str | bool]: ...
 
@@ -61,6 +67,9 @@ class LocalSessionStorage:
 
     def delete_session(self, session_id: str) -> None:
         return
+
+    def list_sessions(self) -> list[str]:
+        return []
 
     def healthcheck(self) -> dict[str, str | bool]:
         return {"backend": self.backend, "persistent": self.persistent, "status": "local_only"}
@@ -197,6 +206,38 @@ class S3SessionStorage:
             raise RuntimeError(f"R2/S3 会话归档删除失败：{exc}") from exc
         if hasattr(self, "_mtimes"):
             self._mtimes.pop(session_id, None)
+
+    def list_sessions(self) -> list[str]:
+        """分页枚举对象存储前缀下所有合法的 ``<session_id>.zip`` 归档。"""
+        key_prefix = f"{self.prefix}/" if self.prefix else ""
+        seen: set[str] = set()
+        continuation_token: str | None = None
+        try:
+            while True:
+                kwargs: dict[str, Any] = {"Bucket": self.bucket, "Prefix": key_prefix}
+                if continuation_token:
+                    kwargs["ContinuationToken"] = continuation_token
+                response = self.client.list_objects_v2(**kwargs)
+                for obj in response.get("Contents") or []:
+                    key = str(obj.get("Key") or "")
+                    if key_prefix and not key.startswith(key_prefix):
+                        continue
+                    rel = key[len(key_prefix) :]
+                    if "/" in rel or not rel.endswith(".zip"):
+                        continue
+                    stem = rel[:-4]
+                    if _SESSION_ID_RE.fullmatch(stem):
+                        seen.add(stem)
+                if response.get("IsTruncated"):
+                    next_token = response.get("NextContinuationToken")
+                    if not next_token:
+                        break
+                    continuation_token = str(next_token)
+                else:
+                    break
+        except Exception as exc:
+            raise RuntimeError(f"R2/S3 会话列表获取失败：{exc}") from exc
+        return sorted(seen)
 
     def healthcheck(self) -> dict[str, str | bool]:
         try:

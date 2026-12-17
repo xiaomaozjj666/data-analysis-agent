@@ -75,6 +75,7 @@ def prometheus_metrics(request: Request) -> Response:
 @router.get("/api/health")
 def health() -> Response:
     from data_agent import api
+    from data_agent.demo_seed import get_demo_seed_status
 
     writable = _is_runs_dir_writable(api.registry.runs_dir)
     payload: dict[str, Any] = {
@@ -83,6 +84,7 @@ def health() -> Response:
         "storage_backend": api.session_storage.backend,
         "persistent_storage": str(api.session_storage.persistent).lower(),
         "runs_dir_writable": writable,
+        "demo_seed": get_demo_seed_status(),
     }
     return JSONResponse(status_code=200 if writable else 503, content=payload)
 

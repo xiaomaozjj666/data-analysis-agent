@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/FastAPI-API-009688" alt="FastAPI" />
   <img src="https://img.shields.io/badge/LangGraph-agent-4D6BFE" alt="LangGraph" />
   <img src="https://img.shields.io/badge/Docker-ready-2496ED" alt="Docker" />
-  <img src="https://img.shields.io/badge/tests-2231%20backend%20%C2%B7%20608%20frontend-brightgreen" alt="后端 2231 项、前端 608 项自动化测试" />
+  <img src="https://img.shields.io/badge/tests-2280%20backend%20%C2%B7%20608%20frontend-brightgreen" alt="后端 2280 项、前端 608 项自动化测试" />
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" />
 </p>
 
@@ -468,12 +468,16 @@ DATA_AGENT_METRICS_PATH=<path-to-metrics.json>
 # 可选：PostgreSQL 数据源（配置后 query_database 可只读查询该库；驱动 pip install ".[postgres]"）
 DATA_AGENT_DATABASE_URL=postgresql://user:password@host:5432/dbname
 
-# 可选：Cloudflare R2 / S3 兼容持久化
+# 可选：Cloudflare R2 / S3 兼容持久化（启用后启动时自动列举并恢复远端归档）
 DATA_AGENT_STORAGE_BACKEND=s3
 DATA_AGENT_STORAGE_BUCKET=<bucket-name>
 DATA_AGENT_STORAGE_ENDPOINT_URL=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
 AWS_ACCESS_KEY_ID=<your-access-key-id>
 AWS_SECRET_ACCESS_KEY=<your-secret-access-key>
+
+# 可选：启动时自动导入预置演示会话（本地目录或 HTTPS 清单，强制 SHA-256 与 SSRF 校验，幂等不覆盖）
+DATA_AGENT_DEMO_SEED_DIR=
+DATA_AGENT_DEMO_MANIFEST_URL=
 ```
 
 完整变量清单见 `.env.example`。
@@ -517,7 +521,8 @@ src/data_agent/
   mcp_server.py      MCP 数据面服务（stdio，供其他 Agent 调用）
   echarts_engine.py  ECharts 图表引擎（与 Plotly 引擎并列）
   deployment.py      LangSmith Agent Server 图入口
-  storage.py         本地 / S3 兼容对象存储后端
+  storage.py         本地 / S3 兼容对象存储后端（含远端归档分页枚举）
+  demo_seed.py       启动时预置演示会话自动导入（本地目录 / HTTPS 清单 + SHA-256 / SSRF 校验）
   middleware.py      CORS / GZip / 访问令牌 / 速率限制
   routers/           会话 / 分析 / 产物 / 设置路由
 frontend/            React + Vite 前端（构建产物 frontend/dist 由 `npm run build` 生成，不入 git）
@@ -536,7 +541,7 @@ tests/               pytest 测试
   - **定期清理磁盘**：配置 cron / systemd timer 定期执行 `data-agent clean --include-web`（默认保留近期会话，先移入回收站再到期清理），防止长期运行后 `runs/` 目录无限增长。
 - **访问令牌**：监听非环回地址（如 Docker / Render 的 `0.0.0.0`）时必须至少设置 `APP_ACCESS_TOKEN` 或 `APP_VIEWER_TOKEN`（后者只读，写请求 403）；本地 `127.0.0.1` 开发可留空。启用令牌后 `/docs`、`/redoc`、`/openapi.json` 同样受认证保护；审计日志用 `DATA_AGENT_AUDIT_LOG` 指向 JSONL 文件。
 - **LangSmith**：`langgraph.json` 导出 `data_analysis_agent` 图，可直接创建 LangSmith Deployment；数据集通过 `dataset_id` 或受控 `dataset_path` 提供。
-- **Render**：根目录 `render.yaml` 提供 Blueprint 一键部署（Free 档可直接同步成功）。首次创建 Blueprint 需在 Render 控制台批准首次同步——状态为 `Created` 时 `autoSync` 不生效，批准后推送才会自动同步；文件内注释含 Starter 及以上档位启用持久磁盘的完整配置。Free 实例休眠后容器存储会清空，长期保存数据请启用 S3/R2 后端。
+- **Render**：根目录 `render.yaml` 提供 Blueprint 一键部署（Free 档可直接同步成功）。首次创建 Blueprint 需在 Render 控制台批准首次同步——状态为 `Created` 时 `autoSync` 不生效，批准后推送才会自动同步；文件内注释含 Starter 及以上档位启用持久磁盘的完整配置。Free 实例休眠后容器存储会清空，`render.yaml` 默认配置 `DATA_AGENT_DEMO_MANIFEST_URL` 在启动后台自动拉取并校验 SHA-256 恢复精选演示会话（可通过 `GET /api/health` 的 `demo_seed` 字段观察状态，也可在离线/Docker 环境使用 `DATA_AGENT_DEMO_SEED_DIR`）；长期保存用户数据请启用 S3/R2 后端（启动时自动调用 `restore_all_from_storage` 恢复历史归档）。
 - **CI**：`.github/workflows/ci.yml` 在 push / PR 时自动执行 ruff、pytest（含 240s 单测超时保护与 `--cov-fail-under=97.8` 覆盖率门禁）与前端类型检查、测试及生产构建。
 
 ## 质量检查

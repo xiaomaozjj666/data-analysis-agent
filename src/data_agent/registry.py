@@ -27,6 +27,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -234,6 +235,11 @@ def _robust_rmtree(path: Path) -> list[str]:
     return failures
 
 
+def _is_protected_demo(session_id: str) -> bool:
+    """内置自动预置的演示会话（``demo_*``）受 TTL 与容量淘汰保护。"""
+    return session_id.startswith("demo_")
+
+
 class SessionRegistry:
     def __init__(
         self,
@@ -261,7 +267,9 @@ class SessionRegistry:
         expired = [
             (session_id, record)
             for session_id, record in self._items.items()
-            if now - record.last_access > self.ttl_seconds and not record.run_lock.locked()
+            if not _is_protected_demo(session_id)
+            and now - record.last_access > self.ttl_seconds
+            and not record.run_lock.locked()
         ]
         for session_id, record in expired:
             self._items.pop(session_id, None)
@@ -275,14 +283,23 @@ class SessionRegistry:
             return removed_ids
         candidates = sorted(
             (
-                (record.last_access, session_id, record)
+                (
+                    1 if _is_protected_demo(session_id) else 0,
+                    record.last_access,
+                    session_id,
+                    record,
+                )
                 for session_id, record in self._items.items()
                 if not record.run_lock.locked()
             ),
-            key=lambda item: item[0],
+            key=lambda item: (item[0], item[1]),
         )
-        for _, session_id, record in candidates[: max(0, len(self._items) - allowed)]:
+        for _, _, session_id, record in candidates[: max(0, len(self._items) - allowed)]:
             self._items.pop(session_id, None)
+            if _is_protected_demo(session_id):
+                # 演示会话仅从内存卸载以守住 max_sessions 上限，绝不删除磁盘目录与远端归档，
+                # 侧栏与按需 get() 仍可透明从磁盘重新加载。
+                continue
             removed_ids.append(session_id)
             try:
                 record.workspace.cleanup()
@@ -527,13 +544,25 @@ class SessionRegistry:
             raise HTTPException(status_code=404, detail="分析会话不存在或服务已经重启。")
         return record
 
-    def restore_from_directory(self, session_id: str) -> SessionRecord | None:
-        """从磁盘目录恢复会话到内存（用于导入）。
+    def has_session(self, session_id: str) -> bool:
+        """判断会话是否已存在于内存或本地磁盘（含有效 ``session.json``）。"""
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", session_id):
+            return False
+        with self._lock:
+            if session_id in self._items:
+                return True
+        root = (self.runs_dir / session_id).resolve()
+        return self.runs_dir in root.parents and (root / "session.json").is_file()
+
+    def restore_from_directory(
+        self, session_id: str, *, sync: bool = True
+    ) -> SessionRecord | None:
+        """从磁盘目录恢复会话到内存（用于导入与启动恢复）。
 
         导入流程：ZIP 已解压到 ``self.runs_dir / session_id``，本方法
         调用 ``_restore_locked`` 读取 manifest 和工作区数据，注册到
-        ``self._items`` 并同步到对象存储。返回恢复的 SessionRecord，
-        若目录无效或损坏返回 None 由调用方清理临时目录。
+        ``self._items`` 并在 ``sync=True`` 时同步到对象存储。返回恢复的
+        SessionRecord，若目录无效或损坏返回 None 由调用方清理临时目录。
 
         与 ``get`` 的区别：``get`` 在 session 不存在时抛 404，本方法
         返回 None 让导入端点能区分"目录无效"与"会话不存在"两种情况，
@@ -542,14 +571,60 @@ class SessionRegistry:
         with self._lock:
             if session_id in self._items:
                 return self._items[session_id]
-            self._prune_locked(reserve=1)
+            removed_ids = self._prune_locked(reserve=1)
             record = self._restore_locked(session_id)
             if record is not None:
                 self._items[session_id] = record
                 record.last_access = time.monotonic()
-        if record is not None:
+        if removed_ids:
+            self._cleanup_remote(removed_ids)
+        if record is not None and sync:
             self._sync_storage(session_id, record.workspace.root)
         return record
+
+    def restore_all_from_storage(self, limit: int = 100) -> int:
+        """启动时从持久化对象存储批量恢复缺失的会话到本地。
+
+        仅当 ``self.storage.persistent`` 为 True 时生效；已存在于内存或本地
+        ``runs_dir/<sid>/session.json`` 的会话会被跳过；单个归档损坏或网络
+        失败仅记录日志并清理残留目录，绝不阻断其余会话的恢复。
+        """
+        if limit <= 0 or not self.storage.persistent:
+            return 0
+        try:
+            remote_ids = self.storage.list_sessions()
+        except Exception:
+            logger.exception("Failed to list sessions from persistent storage")
+            return 0
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        restored = 0
+        for sid in remote_ids[:limit]:
+            with self._lock:
+                if len(self._items) >= self.max_sessions:
+                    break
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", sid) or self.has_session(sid):
+                continue
+            root = (self.runs_dir / sid).resolve()
+            if self.runs_dir not in root.parents or root.exists():
+                continue
+            staging = self.runs_dir / f".restore_{sid}_{uuid4().hex[:8]}"
+            try:
+                if not self.storage.restore_session(sid, staging):
+                    shutil.rmtree(staging, ignore_errors=True)
+                    continue
+                staging.rename(root)
+                record = self.restore_from_directory(sid, sync=False)
+                if record is None:
+                    shutil.rmtree(root, ignore_errors=True)
+                    logger.warning("Discarded invalid restored session archive: %s", sid)
+                    continue
+                restored += 1
+            except Exception:
+                logger.exception("Failed to restore session %s from persistent storage", sid)
+                shutil.rmtree(staging, ignore_errors=True)
+                if root.exists() and not self.has_session(sid):
+                    shutil.rmtree(root, ignore_errors=True)
+        return restored
 
     def busy_workspace_paths(self) -> set[Path]:
         """返回正在分析 / 取消中的会话工作区，供 runs/ 清理策略避免误删。
