@@ -206,3 +206,73 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  docker:
+    name: Docker (build + runtime smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build Docker image
+        # 直接实测 Dockerfile 完整多阶段构建（前端 npm ci + build、
+        # uv export --frozen --no-dev --extra pdf 锁文件导出、非 root 用户与静态产物拷贝）。
+        run: docker build -t data-analysis-agent:ci .
+
+      - name: Verify reportlab extra in image
+        # 验证生产镜像经 uv.lock 携带的 [pdf] extra（reportlab）可正常导入，
+        # 避免 Dockerfile 与 pyproject.toml/uv.lock 漂移导致 report.pdf 在生产 503。
+        run: docker run --rm data-analysis-agent:ci python -c "import reportlab; print(reportlab.__version__)"
+
+      - name: Smoke-test the container
+        # 真实启动镜像并验证：非 root 用户运行（uid != 0）、/api/health 返回 HTTP 200 且
+        # status=ok & runs_dir_writable=true，以及前端 SPA 与预置 ECharts bundle 就绪。
+        run: |
+          set -euxo pipefail
+          CONTAINER=data-analysis-agent-smoke
+          docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== Container logs ==="
+              docker logs "$CONTAINER" || true
+            fi
+            docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d --name "$CONTAINER" \
+            -p 8000:8000 \
+            -e APP_ACCESS_TOKEN=ci-test-token \
+            data-analysis-agent:ci
+
+          ok=0
+          for attempt in $(seq 1 30); do
+            status_code=$(curl -sS -o /tmp/health.json -w '%{http_code}' http://127.0.0.1:8000/api/health || true)
+            status_code=${status_code:-000}
+            body=$(cat /tmp/health.json 2>/dev/null || true)
+            echo "attempt ${attempt} (HTTP ${status_code}): ${body}"
+            if [ "$status_code" = "200" ] && python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d.get("status") == "ok" and d.get("runs_dir_writable") is True' "$body" 2>/dev/null; then
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::container did not report HTTP 200 with status=ok within 60s"
+            exit 1
+          fi
+
+          # 验证容器以非 root 用户运行且数据目录可写
+          uid=$(docker exec "$CONTAINER" id -u)
+          user=$(docker exec "$CONTAINER" id -un)
+          echo "Container running as ${user} (uid=${uid})"
+          test "$uid" -ne 0
+
+          # 验证前端静态产物与预置 ECharts bundle 均已打包到位
+          root_code=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/)
+          echo "GET / -> HTTP ${root_code}"
+          test "$root_code" -eq 200
+          docker exec "$CONTAINER" sh -c 'test -s /app/bundles/echarts.min.js && test -s /app/bundles/echarts-gl.min.js && ls -ld /app/data'
+
+          docker logs "$CONTAINER" || true
