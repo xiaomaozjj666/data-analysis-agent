@@ -561,18 +561,18 @@ def read_metrics(
                     if metric.null_policy == "zero":
                         counts[metric.name] += 1
                     continue
-                value = _scaled_int(cell, column=metric.column, row_number=row_number)
-                if metric.data_type == "integer" and value % _SCALE:
+                scaled = _scaled_int(cell, column=metric.column, row_number=row_number)
+                if metric.data_type == "integer" and scaled % _SCALE:
                     raise ValueError(f"第 {row_number} 条记录的 {metric.column} 必须是整数。")
-                if metric.sign_policy == "non_negative" and value < 0:
+                if metric.sign_policy == "non_negative" and scaled < 0:
                     raise ValueError(f"第 {row_number} 条记录的 {metric.column} 不能为负数。")
-                sums[metric.name] += value
+                sums[metric.name] += scaled
                 counts[metric.name] += 1
                 minimums[metric.name] = (
-                    value if metric.name not in minimums else min(minimums[metric.name], value)
+                    scaled if metric.name not in minimums else min(minimums[metric.name], scaled)
                 )
                 maximums[metric.name] = (
-                    value if metric.name not in maximums else max(maximums[metric.name], value)
+                    scaled if metric.name not in maximums else max(maximums[metric.name], scaled)
                 )
             if used < _PREVIEW_ROWS:
                 preview.append(

@@ -50,24 +50,42 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            uv.lock
 
-      - name: Install dependencies
-        # Python 3.11 的 ensurepip 自带旧版 setuptools（构建工具，非运行时依赖），
-        # 先升级 pip/setuptools 到已修复版本，避免依赖审计被宿主工具误报。
+      - name: Verify uv.lock is in sync
+        # uv.lock 是 Docker / Render / CI 共用的单一版本真相源；升级宿主 pip/setuptools
+        # 避免审计误报，并固定与锁文件一致的 CVE-free uv 版本执行一致性校验。
         run: |
-          python -m pip install --upgrade pip setuptools
-          pip install -e ".[dev]"
+          python -m pip install --upgrade pip setuptools "uv==0.14.0"
+          uv lock --check
+
+      - name: Install locked dependencies
+        # 严格按 uv.lock 安装全部测试与可选运行依赖（含 dev / pdf / postgres / mcp），
+        # 与 Dockerfile / render.yaml 消费同一份锁文件，避免 CI 与生产版本漂移。
+        run: |
+          uv export --frozen --extra dev --extra pdf --extra postgres --extra mcp --no-emit-project --no-hashes -o /tmp/requirements.lock
+          pip install -r /tmp/requirements.lock
+          pip install --no-deps -e .
+          pip check
+          rm -f /tmp/requirements.lock
 
       - name: Audit dependencies
         # pip-audit 没有 npm audit 的 --audit-level 选项；默认行为是发现任何
         # 已知漏洞即非零退出，比只拦 high 更严格。
         # pypi.org 偶发 15s 读超时（2026-11-18 3.12/3.13 两格因此假失败），
         # 放宽单次超时并重试三次；真有漏洞时三次都会非零退出，不会被重试掩盖。
+        #
+        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, medium, 2026-12-22 披露):
+        # 影响 pillow <= 13.0.0（PyPI 最新版仍为 13.0.0，上游尚无修复版本，
+        # first_patched_version=null）；仅在调用 PIL.ImageMath 对 mode-I 图像执行
+        # INT32_MIN / -1 或 % -1 时触发，本仓库与 pdfplumber / python-pptx /
+        # reportlab 均未调用 PIL.ImageMath。待 Pillow 发布修复版并升级 uv.lock 后移除。
         run: |
           python -m pip install pip-audit
           for attempt in 1 2 3; do
-            pip-audit --timeout 60 && exit 0
+            pip-audit --timeout 60 --skip-editable --ignore-vuln CVE-2026-137940 && exit 0
             echo "pip-audit 第 ${attempt} 次失败（网络超时或存在漏洞），稍后重试…" >&2
             sleep $((attempt * 10))
           done
@@ -85,11 +103,9 @@ jobs:
           bandit -r src/data_agent -lll -q
 
       - name: Type check (mypy, entire data_agent package)
-        # 从 5 个核心文件扩大到整个 src/data_agent。宽松基线与历史错误码
-        # 统一维护在 pyproject.toml，本地和 CI 使用完全相同的配置。
-        run: |
-          python -m pip install mypy
-          python -m mypy src/data_agent
+        # 使用 uv.lock 锁定的 mypy 版本对整个 src/data_agent 执行类型检查，
+        # 宽松基线与分模块收紧 overrides 统一维护在 pyproject.toml。
+        run: python -m mypy src/data_agent
 
       - name: Run tests
         # kaleido 无头渲染在 CI 上偶发挂起且无法被信号超时中断；
@@ -125,12 +141,18 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            uv.lock
 
-      - name: Install dependencies
+      - name: Install locked core dependencies
         run: |
-          python -m pip install --upgrade pip setuptools
-          pip install -e .
+          python -m pip install --upgrade pip setuptools "uv==0.14.0"
+          uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements.lock
+          pip install -r /tmp/requirements.lock
+          pip install --no-deps -e .
+          pip check
+          rm -f /tmp/requirements.lock
 
       - name: Run offline Agent eval gate
         # 脚本化模型驱动真实 LangGraph/工具链；8 条必须全部通过。

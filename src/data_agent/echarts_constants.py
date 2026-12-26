@@ -38,7 +38,7 @@ _ECHARTS_BASE_GRID = {
     "containLabel": True,
 }
 
-_ECHARTS_BASE_AXIS = {
+_ECHARTS_BASE_AXIS: dict[str, Any] = {
     "axisLine": {"lineStyle": {"color": _ECHARTS_GRID_COLOR}},
     "axisTick": {"show": False},
     "axisLabel": {"color": _ECHARTS_TEXT_SECONDARY, "fontSize": 12},

@@ -335,8 +335,9 @@ CI 无这些变量不受影响。同族坑：某些受管环境里 pip 做**卸�
   临时工作区并清理，不再在 `runs/` 下累积 `skill-*` 目录。
 - **PDF 用 reportlab 可选运行时依赖**：内置 CID 中文字体 `STSong-Light`，无外部
   字体文件；超长图按 A4 可用高度等比缩回（否则 `LayoutError` 会把导出变 500）；
-  缺依赖时 `build_pdf` 抛 `RuntimeError`，路由返回 503。Dockerfile / Render 构建
-  命令显式安装 reportlab，避免部署开箱 503。
+  缺依赖时 `build_pdf` 抛 `RuntimeError`，路由返回 503。依赖通过 `pyproject.toml`
+  的 `pdf` extra 显式声明，Dockerfile / Render 构建统一从 `uv.lock` 导出该 extra，
+  避免部署开箱 503 与版本漂移。
 - **数据源先做可验证前置**：Snowflake / BigQuery / Databricks 无真实凭据不可验证，
   按项目规矩不合入占位驱动；已落 `data_sources.py` 注册表（只读保证等级 / 超时
   机制 / 标识符引号）与方言感知 SQL 护栏（注释、反引号、美元引号、数仓禁用语句、

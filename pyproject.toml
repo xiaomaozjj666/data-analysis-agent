@@ -48,14 +48,17 @@ dev = [
   "pytest-xdist>=3.8.0,<4",
   "ruff>=0.17.7,<0.18",
   "mypy>=2.4.1,<3",
-  # test_e2e_data_types.py::test_pdf_file_load 用 reportlab 生成真实 PDF 文件；
-  # 不在运行时依赖里，仅测试需要。
+  # 开发/CI 环境默认包含 pdf 依赖（与下方 pdf extra 同口径），覆盖 PDF 载入与
+  # report.pdf 导出测试。
   "reportlab>=5.1.3,<6",
   # 本地开发环境默认包含 Postgres 驱动，CI 的 Postgres service 依赖它跑集成测试。
   "psycopg[binary]>=3.3.10,<4",
   # 本地开发环境默认包含 MCP SDK，CI 依赖它做 MCP 服务的协议互操作测试。
   "mcp>=2.3.0,<3",
 ]
+# 服务端 PDF 报告导出（report.pdf）：按需安装（pip install ".[pdf]"）；
+# Docker / Render 生产构建通过 uv.lock 显式携带该 extra，未安装时接口返回 503。
+pdf = ["reportlab>=5.1.3,<6"]
 # 数据库查询工具的 Postgres 驱动：按需安装（pip install ".[postgres]"），
 # 未安装时 query_database 会给出可操作的中文提示而不是裸 ImportError。
 postgres = ["psycopg[binary]>=3.3.10,<4"]
@@ -105,22 +108,40 @@ no_strict_optional = true
 allow_untyped_defs = true
 allow_untyped_calls = true
 follow_imports = "skip"
-# 全量 src/data_agent 门禁第一阶段：保留原有宽松策略，并暂时屏蔽
-# 15 个历史模块已登记的推断误报/标注债；语法、未定义名、导入与未覆盖
-# 错误码仍在整个包上阻塞 CI。后续按文件逐个移出此列表以收紧。
+# 全量 src/data_agent 门禁第二阶段：已在整个包全局恢复 import-untyped /
+# var-annotated / call-overload / no-redef / has-type / dict-item / index /
+# operator 8 类错误码，全局仅保留 4 类历史债错误码；数据工作区与 API 边界
+# 模块通过下方 overrides 重新启用全部剩余错误码（零屏蔽）。
 disable_error_code = [
-  "var-annotated",
-  "import-untyped",
-  "no-redef",
-  "call-overload",
   "misc",
-  "dict-item",
   "arg-type",
   "assignment",
-  "operator",
-  "index",
   "attr-defined",
-  "has-type",
+]
+
+[[tool.mypy.overrides]]
+module = [
+  # 数据工作区核心
+  "data_agent.workspace",
+  "data_agent.density",
+  "data_agent.storage",
+  "data_agent.demo_seed",
+  "data_agent.data_sources",
+  "data_agent.metrics",
+  # API 边界
+  "data_agent.api",
+  "data_agent.middleware",
+  "data_agent.registry",
+  "data_agent._registry_payloads",
+  "data_agent.deployment",
+  "data_agent.routers",
+  "data_agent.routers.*",
+]
+enable_error_code = [
+  "arg-type",
+  "assignment",
+  "attr-defined",
+  "misc",
 ]
 
 [tool.ruff]

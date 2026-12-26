@@ -147,7 +147,7 @@ def _strip_count_annotations(description: str) -> str:
 
 def _curate_artifacts(artifacts: list[dict[str, str]]) -> list[dict[str, str]]:
     """Return a concise, user-facing result set instead of every intermediate file."""
-    latest_visualizations: dict[str, dict[str, str]] = {}
+    latest_visualizations: dict[tuple[str, str], dict[str, str]] = {}
     images: dict[str, dict[str, str]] = {}
     datasets: list[dict[str, str]] = []
     documents: list[dict[str, str]] = []
@@ -198,7 +198,7 @@ def _curate_artifacts(artifacts: list[dict[str, str]]) -> list[dict[str, str]]:
 def _artifact_payload(session_id: str, artifacts: list[dict[str, str]]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for item in _curate_artifacts(artifacts):
-        value = dict(item)
+        value: dict[str, Any] = dict(item)
         # 产物名多为中文（散点图_1.html…）：URL 里必须百分号编码，否则标准 HTTP
         # 客户端（curl / python-urllib / Java）拿到这个字符串会直接抛编码错误
         # ——浏览器会自动编码，所以前端看不出问题，只有 API 调用方会踩到。

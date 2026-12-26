@@ -75,7 +75,7 @@ def _snapshot_process_tree(
         root = psutil.Process(proc.pid)
         # 根 PID 以 Popen 为准；不能直接相信替身对象的 pid 属性。
         processes[proc.pid] = root
-        children = getattr(root, "children", lambda **_kwargs: [])
+        children: Any = getattr(root, "children", lambda **_kwargs: [])
         found = children(recursive=True) if recursive else children()
         for child in found:
             child_pid = getattr(child, "pid", None)

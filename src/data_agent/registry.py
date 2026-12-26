@@ -141,6 +141,8 @@ class SessionRecord:
         # 用户自定义会话标题（覆盖默认 filename 展示）。空串/None 视为
         # 未设置，前端回退到 filename。PATCH /api/sessions/{id} 写入。
         self.title: str | None = None
+        # 分析启动前冻结的 metrics.json 摘要快照，供分析完成时写入溯源链。
+        self.metrics_snapshot: dict[str, Any] | None = None
         # 会话级分析内核快照：objective/plan/步骤/当前节点/工具时间线。
         # worker 线程增量更新，读侧通过 kernel_payload() 加锁取快照。
         self.kernel = SessionKernel()

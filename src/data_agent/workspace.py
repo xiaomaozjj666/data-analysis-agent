@@ -567,8 +567,7 @@ class DataWorkspace:
         paragraph_has_text = False
         with zipfile.ZipFile(path) as archive:
             with archive.open("word/document.xml") as document_xml:
-                events = ("start", "end")
-                for event, element in ET.iterparse(document_xml, events=events):
+                for event, element in ET.iterparse(document_xml, events=("start", "end")):
                     tag = element.tag.rsplit("}", 1)[-1]
                     if event == "start":
                         if tag == "tbl":

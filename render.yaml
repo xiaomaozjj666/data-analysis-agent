@@ -10,7 +10,12 @@ services:
     plan: free
     buildCommand: |
       cd frontend && npm ci && npm run build && cd ..
-      pip install . "reportlab>=5.1.3,<6"
+      pip install --no-cache-dir "uv==0.14.0" \
+        && uv export --frozen --no-dev --extra pdf --no-emit-project --no-hashes -o /tmp/requirements.lock \
+        && pip install --no-cache-dir -r /tmp/requirements.lock \
+        && pip install --no-cache-dir --no-deps . \
+        && pip uninstall -y uv \
+        && rm -f /tmp/requirements.lock
     startCommand: uvicorn data_agent.api:app --host 0.0.0.0 --port $PORT --proxy-headers
     # 冷启动期间实例尚未监听端口，健康检查可能超时/失败，这不等于服务崩溃；
     # 具体重试/重启行为以 Render 控制台为准。不要为此臆造 schema 字段。

@@ -87,7 +87,7 @@ flowchart LR
 - **双图表引擎**（Plotly + ECharts）：共享同一套数据准备逻辑，支持折线、柱状、面积图、散点（含 3D）、直方图、箱线图、小提琴图、饼图、热力图、相关热力图、散点矩阵、旭日图、矩形树图；自动选图、散点图自动叠加 OLS 趋势线（标注 r 值）与双轴均值象限参考线、极端值自动检测与主体尺度/全量视图切换、暗色主题联动、PNG 导出、数据驱动的白话解读。
 - **大数据图表的可读性**：几十万行时"每点一个标记"的散点会因 alpha 饱和糊成一团（实测 30 万点全是同色噪点）。**散点 ≥ 2 万行自动切换为密度视图**：服务端聚合成网格（单格约 7px）、用分档颜色表达每格记录数（档位图例直接给出"1 / 2–4 / 5–9 …"的记录数区间）、零记录格完全透明，并在有分组时按分组拆成共享色标的分面面板（类别用分面表达、颜色只表达密度）；无分组时补顶部/右侧边缘直方图（jointplot 布局）、趋势线、均值参考线与最外围原始点。判定"是否真有聚集"会先扣掉均匀随机点云的统计涨落，没有聚集就直说。**放大后想看具体记录**：图上带一层默认隐藏的分层抽样原始点，Plotly 用右上角按钮、ECharts 用图例开关一键叠加（名字与解读都写明是抽样、条数，完整数据在同名 JSON）。直方图 ≥ 5 万行改为服务端分箱（纵轴仍是真实记录数）、箱线图改为服务端五数概括、小提琴图与 3D 散点分层抽样（3D 会把"已抽样 N/M 点"写在副标题上）——**同一批图表 HTML 体积从 3~12MB 降到 20~200KB**，密度视图是精确聚合而非抽样，完整数据始终保留在同名 JSON 产物里。折线/面积按 **LTTB（Largest-Triangle-Three-Buckets）保峰降采样**（数值轴与类目轴都覆盖），短促尖峰不会被等距抽样抹掉。
 - **可访问性**：全站文字对比度按 WCAG AA 校准并用浏览器计算样式实测（浅/暗两主题 × 起始页/工作台/产物/历史/命令面板/预览模态），三级文字阶梯与"实心强调色"分令牌管理（白字压底专用 `--accent-solid`，避免暗色下提亮的品牌色当背景时只有 3.5:1）；滑块、按钮、卡片均带 hover/active 反馈与键盘焦点环。
-- **Word / PPT / PDF 原生导出**：`report.docx` / `report.pptx` / `report.pdf` 三个接口从同一份结构化 Markdown 报告生成；PDF 用 reportlab（内置 CID 中文字体，无外部字体依赖），前端导出菜单同步新增「PDF (.pdf)」。PDF 运行时需 `pip install reportlab`（开发/CI 环境已由 dev extras 安装），缺失时接口返回 503 并给出安装提示。
+- **Word / PPT / PDF 原生导出**：`report.docx` / `report.pptx` / `report.pdf` 三个接口从同一份结构化 Markdown 报告生成；PDF 用 reportlab（内置 CID 中文字体，无外部字体依赖），前端导出菜单同步新增「PDF (.pdf)」。PDF 运行时通过 `[pdf]` 可选依赖声明（`pip install ".[pdf]"`；Docker / Render 生产构建经 `uv.lock` 显式携带），缺失时接口返回 503 并给出安装提示。
 - **多格式数据接入**：CSV / TSV / Excel / JSON / JSONL / Parquet、SQLite（`.db` / `.sqlite` / `.sqlite3`，上传后默认载入行数最多的表，其余表由数据库查询工具访问），以及 PDF 表格提取、TXT、Word 表格；自动探测编码（UTF-8 / GB18030）与分隔符，大文件分块流式读取，数值列自动降级数据类型以节省内存。
 - **全流程 Web 工作台**：文件上传（含进度与取消）、数据概览指标、分析任务与预设模板、计划审阅/批准、实时步骤与工具调用进度（SSE + 15 秒心跳）、随时取消分析、报告生成后的多轮追问、产物中心（预览/对比/PNG/批量下载）、历史会话（重命名/删除/导出 ZIP/导入）、命令面板与快捷键、深浅主题、移动端适配。
 - **断点续跑与自动恢复**：分析中断后可从已完成的步骤继续，无需重跑；前端支持 SSE 断线自动恢复与一键重试。
@@ -532,7 +532,7 @@ tests/               pytest 测试
 
 ## 部署
 
-- **Docker**：根目录 `Dockerfile` 两阶段构建（Node 构建前端 + Python 运行时），预置 ECharts / ECharts-GL 本地共享 bundle（`DATA_AGENT_BUNDLE_CACHE_DIR=/app/bundles`，离线/中国大陆网络免 CDN 等待），以非 root 用户运行、带 `--proxy-headers` 与健康检查。容器监听 `0.0.0.0`，必须设置 `APP_ACCESS_TOKEN`，否则进程启动即报错退出。Dockerfile / Render 构建命令会额外安装 `reportlab`，保证 `report.pdf` 开箱可用；自行部署时若未安装，该接口返回 503 并提示安装。
+- **Docker**：根目录 `Dockerfile` 两阶段构建（Node 构建前端 + Python 运行时），预置 ECharts / ECharts-GL 本地共享 bundle（`DATA_AGENT_BUNDLE_CACHE_DIR=/app/bundles`，离线/中国大陆网络免 CDN 等待），以非 root 用户运行、带 `--proxy-headers` 与健康检查。容器监听 `0.0.0.0`，必须设置 `APP_ACCESS_TOKEN`，否则进程启动即报错退出。Dockerfile / Render 构建统一从 `uv.lock` 导出精确生产依赖并携带 `pdf` extra，保证 `report.pdf` 开箱可用且依赖版本与 CI 一致；自行最小安装时若未装 `[pdf]`，该接口返回 503 并提示安装。
 - **自托管反向代理清单（Nginx / Caddy）**：将服务部署在自有域名与 TLS 终止反向代理后时，务必检查以下配置：
   - **禁用流式缓冲**：Nginx 在代理 `location /`（或 `/api/`）下配置 `proxy_buffering off;`、`proxy_cache off;`、`proxy_read_timeout 300s;`（SSE 分析与追问实时逐字输出依赖关闭缓冲；Caddy 默认支持流式透传）。
   - **上传体大小上限**：Nginx 配置 `client_max_body_size 200m;`（与 `DATA_AGENT_MAX_UPLOAD_BYTES` 对齐，避免大 CSV/Excel/ZIP 被代理提前 413 拦截）。

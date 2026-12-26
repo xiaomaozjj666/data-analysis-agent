@@ -104,9 +104,9 @@ def build_pptx(title: str, markdown: str, chart_paths: list[Path] | None = None)
 def build_pdf(title: str, markdown: str, chart_paths: list[Path] | None = None) -> bytes:
     """从报告 Markdown 生成 PDF（reportlab，按需导入）。
 
-    运行时依赖：``reportlab``（开发/CI 环境已由 dev extras 安装；生产环境需
-    ``pip install reportlab``）。中文使用 reportlab 内置 CID 字体
-    ``STSong-Light``，不依赖外部字体文件。
+    运行时依赖：``reportlab``（通过 ``pdf`` 可选依赖声明：
+    ``pip install "data-analysis-agent[pdf]"``；开发/CI 环境已随 dev extras 安装）。
+    中文使用 reportlab 内置 CID 字体 ``STSong-Light``，不依赖外部字体文件。
     """
     try:
         from reportlab.lib.pagesizes import A4
@@ -117,7 +117,9 @@ def build_pdf(title: str, markdown: str, chart_paths: list[Path] | None = None) 
         from reportlab.pdfbase.cidfonts import UnicodeCIDFont
         from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer
     except ImportError as exc:  # pragma: no cover - 依赖缺失环境
-        raise RuntimeError("PDF 导出需要 reportlab：pip install reportlab") from exc
+        raise RuntimeError(
+            'PDF 导出需要 reportlab：pip install "data-analysis-agent[pdf]"'
+        ) from exc
     from xml.sax.saxutils import escape
 
     font_name = "STSong-Light"

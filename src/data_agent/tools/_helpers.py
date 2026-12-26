@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 # 业务列名 → 中文可读标签映射。双引擎（Plotly / ECharts）共享同一份映射，
 # 避免"同一列在两个引擎下显示不同标签"的语义分裂。仅收录语义无歧义的
@@ -203,7 +204,7 @@ def _plotly_axis_tickformat(value_range: tuple[float, float]) -> str:
     return ".2e"
 
 
-def _scatter_structure(x_values: list[float], y_values: list[float]) -> dict[str, float | None]:
+def _scatter_structure(x_values: list[float], y_values: list[float]) -> dict[str, Any]:
     """计算散点图的结构注记数据：OLS 趋势线端点、双轴均值、皮尔逊 r。
 
     参考 Tableau/Plotly 专业实践——大点云需要"视觉锚点"才可读：趋势线
@@ -222,7 +223,7 @@ def _scatter_structure(x_values: list[float], y_values: list[float]) -> dict[str
     """
     import numpy as np
 
-    empty: dict[str, float | None] = {
+    empty: dict[str, Any] = {
         "trend": None,
         "mean_x": None,
         "mean_y": None,

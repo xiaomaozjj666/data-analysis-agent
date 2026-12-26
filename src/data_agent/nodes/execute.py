@@ -189,7 +189,7 @@ def execute_step(agent: DataAnalysisAgent, state: WorkflowState) -> dict[str, An
             raise
         error = f"{type(exc).__name__}: {exc}"
         friendly = _humanize_error(exc)
-        step_result = {
+        step_result: dict[str, Any] = {
             **step,
             "status": "failed",
             "summary": f"步骤执行失败：{friendly}。后续将由重规划判断是否需要补偿。",

@@ -238,7 +238,7 @@ def _auto_charts(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
 
     if len(numeric) >= 2:
         x_column, y_column = numeric[0], numeric[1]
-        points: list[list[float]] = []
+        scatter_points: list[list[float]] = []
         outliers: list[list[float]] = []
         def fence(values: list[float]) -> float:
             if not values:
@@ -261,9 +261,9 @@ def _auto_charts(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
             point = [round(x, 2), round(y, 2)]
             if (fence_x and abs(x) > fence_x) or (fence_y and abs(y) > fence_y):
                 outliers.append(point)
-            elif len(points) < 400:
-                points.append(point)
-        if points or outliers:
+            elif len(scatter_points) < 400:
+                scatter_points.append(point)
+        if scatter_points or outliers:
             charts.append(
                 {
                     "type": "scatter",
@@ -271,7 +271,7 @@ def _auto_charts(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
                     "subtitle": "离群点单列，主体尺度不被拉偏",
                     "x_label": _label(x_column),
                     "y_label": _label(y_column),
-                    "samples": points,
+                    "samples": scatter_points,
                     "outliers": outliers[:20],
                 }
             )
@@ -329,12 +329,12 @@ def _auto_charts(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
         if xs and ys:
             x_min, x_max = min(xs), max(xs)
             y_min, y_max = min(ys), max(ys)
-            counts = [[0 for _ in range(cols)] for _ in range(grid_rows)]
+            grid_counts = [[0 for _ in range(cols)] for _ in range(grid_rows)]
             for x, y in zip(xs, ys, strict=False):
                 col = min(cols - 1, int((x - x_min) / (x_max - x_min + 1e-9) * cols))
                 row_index = min(grid_rows - 1, int((y - y_min) / (y_max - y_min + 1e-9) * grid_rows))
-                counts[row_index][col] += 1
-            peak = max(max(row) for row in counts) or 1
+                grid_counts[row_index][col] += 1
+            peak = max(max(row) for row in grid_counts) or 1
             charts.insert(
                 0,
                 {
@@ -343,7 +343,7 @@ def _auto_charts(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
                     "subtitle": f"{len(rows):,} 行聚合 · 越深落点越多",
                     "cols": cols,
                     "rows": grid_rows,
-                    "values": [[round(value / peak, 3) for value in row] for row in counts],
+                    "values": [[round(value / peak, 3) for value in row] for row in grid_counts],
                     "x_label": _label(numeric[0]),
                     "y_label": _label(numeric[1]),
                 },

@@ -81,7 +81,9 @@ def _claim_value(match: re.Match[str]) -> tuple[Decimal, int] | None:
         value = Decimal(match.group("number").replace(",", ""))
     except InvalidOperation:
         return None
-    return value, max(0, -value.as_tuple().exponent)
+    exponent = value.as_tuple().exponent
+    assert isinstance(exponent, int)
+    return value, max(0, -exponent)
 
 
 def _compatible(claim: Decimal, places: int, unit: str, fact: Decimal, fact_unit: str) -> bool:

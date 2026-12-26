@@ -188,7 +188,7 @@ def record_analysis(
         if not isinstance(item, dict):
             continue
         name = str(item.get("name", "artifact"))
-        data: dict[str, Any] = {
+        data = {
             "kind": str(item.get("kind", "")),
             "description": str(item.get("description", "")),
         }

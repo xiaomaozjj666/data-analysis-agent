@@ -16,12 +16,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Install Python deps（必须先有 src/ 与 README，否则 pip install . 装不到包）
-COPY pyproject.toml README.md ./
+# 严格从 uv.lock 导出生产依赖（含显式声明的 pdf extra，保证 report.pdf 开箱可用且
+# 依赖版本完全可复现；先装第三方依赖再 COPY src/ 以利用构建层缓存）。
+COPY pyproject.toml uv.lock README.md ./
+RUN pip install --no-cache-dir "uv==0.14.0" \
+    && uv export --frozen --no-dev --extra pdf --no-emit-project --no-hashes -o /tmp/requirements.lock \
+    && pip install --no-cache-dir --no-compile -r /tmp/requirements.lock \
+    && pip uninstall -y uv \
+    && rm -f /tmp/requirements.lock
+
 COPY src/ ./src/
-# reportlab 是服务端 PDF 导出（report.pdf）的运行时依赖；当前 pyproject 只把它
-# 放在 dev extras，部署时显式安装，避免导出接口开箱 503。
-RUN pip install --no-cache-dir . "reportlab>=5.1.3,<6"
+RUN pip install --no-cache-dir --no-compile --no-deps .
 
 # Copy built frontend from builder stage
 COPY --from=frontend /build/frontend/dist/ ./frontend/dist/

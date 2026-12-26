@@ -292,7 +292,7 @@ def sample_echarts_option_for_embed(
             # 只要轴上还挂着柱状/散点等"每个类目一个观测"的系列，就必须
             # 退回等距步进（抽掉一个类目等于抽掉一根柱子）。
             series_items = [item for item in (series or []) if isinstance(item, dict)]
-            line_items = [
+            cat_line_items = [
                 item
                 for item in series_items
                 if item.get("type") in {"line", "area", None} and isinstance(item.get("data"), list)
@@ -300,8 +300,8 @@ def sample_echarts_option_for_embed(
             others = [
                 item for item in series_items if item.get("type") not in {"line", "area", None}
             ]
-            if line_items and not others:
-                envelope = _category_envelope(line_items, axis_before)
+            if cat_line_items and not others:
+                envelope = _category_envelope(cat_line_items, axis_before)
                 if envelope is not None:
                     cat_indices = _lttb_indices(list(range(axis_before)), envelope, max_points)
                     cat_axis["data"] = [cat_axis["data"][index] for index in cat_indices]
