@@ -281,6 +281,29 @@ describe("useArtifactPreview 打开预览", () => {
       "图表加载超时，请检查网络或重新生成产物后重试。",
     );
   });
+
+  it("预览拉取遇到 502 瞬时网关错误时自动重试成功", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(htmlResponse({ ok: false, status: 502, text: "Bad Gateway" }))
+      .mockResolvedValueOnce(htmlResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useArtifactPreview());
+
+    let pending: Promise<void> | undefined;
+    act(() => {
+      pending = result.current.openArtifactPreview(chart());
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+      await pending;
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(useUIStore.getState().previewError).toBe("");
+    expect(useUIStore.getState().previewHtml).toContain("chart-theme-bridge");
+  });
 });
 
 describe("useArtifactPreview 图表运行时错误与缓存", () => {

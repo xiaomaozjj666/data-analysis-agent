@@ -6,6 +6,7 @@ import {
   cleanupEmptySessions,
   describeApiError,
   fetchJsonWithTimeout,
+  fetchWithRetry,
   logout,
   requestHeaders,
   uploadWithProgress,
@@ -180,7 +181,7 @@ describe("api", () => {
           }),
       ),
     );
-    const assertion = expect(api("/x", { timeoutMs: 500 })).rejects.toThrow(
+    const assertion = expect(api("/x", { timeoutMs: 500, retries: 0 })).rejects.toThrow(
       "连接服务超时，请检查网络后重试。",
     );
     vi.advanceTimersByTime(500);
@@ -203,7 +204,7 @@ describe("api", () => {
       ),
     );
     const assertion = expect(
-      api("/x", { signal: controller.signal, timeoutMs: 200 }),
+      api("/x", { signal: controller.signal, timeoutMs: 200, retries: 0 }),
     ).rejects.toThrow("连接服务超时，请检查网络后重试。");
     vi.advanceTimersByTime(200);
     await assertion;
@@ -211,9 +212,57 @@ describe("api", () => {
     expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
   });
 
-  it("网络错误原样向上抛", async () => {
+  it("网络错误在关闭重试时原样向上抛", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("network down"))));
-    await expect(api("/x")).rejects.toThrow("network down");
+    await expect(api("/x", { retries: 0 })).rejects.toThrow("network down");
+  });
+
+  it("GET 请求默认自动重试 2 次（含 502/503/504 瞬时网关错误与超时）", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetchMock = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve(new Response("Bad Gateway", { status: 502 }));
+      }
+      if (calls === 2) {
+        return Promise.resolve(new Response("Gateway Timeout", { status: 504 }));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true, attempt: calls }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = api<{ ok: boolean; attempt: number }>("/sessions");
+    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(800);
+    await expect(pending).resolves.toEqual({ ok: true, attempt: 3 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("POST 等写请求默认不重试，且 502/503/504 永不重试写请求", async () => {
+    const fetchNetworkFail = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
+    vi.stubGlobal("fetch", fetchNetworkFail);
+    await expect(api("/submit", { method: "POST" })).rejects.toThrow("Failed to fetch");
+    expect(fetchNetworkFail).toHaveBeenCalledTimes(1);
+
+    const fetchGatewayFail = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify({ detail: "网关异常" }), {
+        status: 503,
+        headers: { "content-type": "application/json" },
+      })),
+    );
+    vi.stubGlobal("fetch", fetchGatewayFail);
+    await expect(api("/submit", { method: "POST", retries: 2 })).rejects.toMatchObject({
+      name: "ApiError",
+      status: 503,
+      message: "网关异常",
+    });
+    expect(fetchGatewayFail).toHaveBeenCalledTimes(1);
   });
 
   it("retries > 0 时对网络层 TypeError 指数退避重试并在恢复后成功", async () => {
@@ -442,7 +491,7 @@ describe("fetchJsonWithTimeout", () => {
     await expect(fetchJsonWithTimeout("/thumb")).rejects.toBeInstanceOf(ApiError);
   });
 
-  it("超时后以 AbortError 退出，避免永久挂起", async () => {
+  it("单次超时后以 TimeoutError 退出，避免永久挂起", async () => {
     vi.useFakeTimers();
     vi.stubGlobal(
       "fetch",
@@ -455,10 +504,69 @@ describe("fetchJsonWithTimeout", () => {
           }),
       ),
     );
-    const assertion = expect(fetchJsonWithTimeout("/thumb", 100)).rejects.toMatchObject({
-      name: "AbortError",
+    const assertion = expect(
+      fetchJsonWithTimeout("/thumb", 100, { retries: 0 }),
+    ).rejects.toMatchObject({
+      name: "TimeoutError",
     });
     vi.advanceTimersByTime(100);
     await assertion;
+  });
+
+  it("默认对瞬时 503 与网络抖动自动重试，并支持外部 AbortSignal 立即取消", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetchMock = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve(new Response("busy", { status: 503 }));
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = fetchJsonWithTimeout<{ ok: boolean }>("/thumb");
+    await vi.advanceTimersByTimeAsync(400);
+    await expect(pending).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // 切换会话触发外部 signal.abort() 时立即以 AbortError 终止，不进入重试
+    const controller = new AbortController();
+    const cancelMock = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", cancelMock);
+    const canceled = fetchJsonWithTimeout("/thumb-cancel", 5000, { signal: controller.signal });
+    controller.abort();
+    await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("fetchWithRetry", () => {
+  it("不传 consume 时直接返回 Response，并在 502 后自动重试成功", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const fetchMock = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve(new Response("upstream error", { status: 502 }));
+      return Promise.resolve(new Response("hello", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = fetchWithRetry("/raw");
+    await vi.advanceTimersByTimeAsync(400);
+    const resp = await pending;
+    expect(resp.status).toBe(200);
+    expect(await resp.text()).toBe("hello");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

@@ -859,10 +859,13 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
     if (!inView) return;
     if (loadedUrlRef.current === previewUrl) return;
     let disposed = false;
+    const controller = new AbortController();
     (async () => {
       try {
         const jsonUrl = previewUrl.replace(/\/preview$/, "/plotly-json");
-        const fig = await fetchJsonWithTimeout<FigureShape>(jsonUrl);
+        const fig = await fetchJsonWithTimeout<FigureShape>(jsonUrl, 12_000, {
+          signal: controller.signal,
+        });
         if (!disposed) {
           loadedUrlRef.current = previewUrl;
           setFigure(fig);
@@ -873,6 +876,7 @@ const PlotlyThumb = React.memo(function PlotlyThumb({ previewUrl, fallbackSrc, a
     })();
     return () => {
       disposed = true;
+      controller.abort();
     };
   }, [previewUrl, inView]);
 

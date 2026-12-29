@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 DEMO_SEED_DIR_ENV = "DATA_AGENT_DEMO_SEED_DIR"
 DEMO_MANIFEST_URL_ENV = "DATA_AGENT_DEMO_MANIFEST_URL"
+DEMO_SHA256_MARKER = ".demo_sha256"
 
 MAX_MANIFEST_BYTES = 256 * 1024  # 256 KB
 MAX_BUNDLE_BYTES = 32 * 1024 * 1024  # 32 MB
@@ -340,6 +341,41 @@ def _safe_extract_zip(
                     dst.write(chunk)
 
 
+def _read_demo_sha256(target_dir: Path) -> str | None:
+    marker = target_dir / DEMO_SHA256_MARKER
+    if not marker.is_file():
+        return None
+    try:
+        value = marker.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return None
+    return value if _SHA256_RE.fullmatch(value) else None
+
+
+def _needs_demo_upgrade(
+    registry: SessionRegistry, session_id: str, expected_sha256: str
+) -> bool:
+    """判断已存在的内置演示会话是否需要按远端清单 SHA-256 原子升级。
+
+    - 仅针对 ``demo_*`` 且磁盘上已包含合法 ``session.json`` 的会话（空占位目录与用户会话不动）；
+    - 正在运行分析中的会话跳过，不打断执行；
+    - 无 ``.demo_sha256`` 标记（旧版导入）或标记与清单 SHA-256 不一致时返回 True。
+    """
+    if not session_id.startswith("demo_"):
+        return False
+    target_dir = (registry.runs_dir / session_id).resolve()
+    if registry.runs_dir not in target_dir.parents:
+        return False
+    if not (target_dir / "session.json").is_file():
+        return False
+    with registry._lock:  # noqa: SLF001
+        existing = registry._items.get(session_id)  # noqa: SLF001
+    if existing is not None and (existing.run_lock.locked() or existing.is_running()):
+        return False
+    installed_sha = _read_demo_sha256(target_dir)
+    return installed_sha is None or not hmac.compare_digest(installed_sha, expected_sha256)
+
+
 def _install_archive(
     registry: SessionRegistry,
     session_id: str,
@@ -347,17 +383,28 @@ def _install_archive(
     *,
     max_members: int = MAX_ZIP_MEMBERS,
     max_uncompressed: int = MAX_UNCOMPRESSED_BYTES,
+    expected_sha256: str | None = None,
+    replace_existing: bool = False,
 ) -> bool:
-    """将校验通过的 ZIP 安装为目标会话；已存在时幂等返回 False。"""
-    if registry.has_session(session_id):
+    """将校验通过的 ZIP 安装为目标会话；已存在时默认幂等返回 False。
+
+    当 ``replace_existing=True``（仅用于远端清单 SHA-256 变更的 ``demo_*`` 升级）时，
+    先解压到兄弟临时目录并写入 ``.demo_sha256``，再通过备份目录原子交换，任何异常
+    自动回滚旧目录，避免留下损坏或空白会话。
+    """
+    if not replace_existing and registry.has_session(session_id):
         return False
     runs_dir = registry.runs_dir
     runs_dir.mkdir(parents=True, exist_ok=True)
     target_dir = (runs_dir / session_id).resolve()
     if runs_dir not in target_dir.parents:
         raise ValueError(f"Unsafe target directory for session '{session_id}'")
+    if replace_existing and not session_id.startswith("demo_"):
+        return False
     staging_dir = runs_dir / f".seed_{session_id}_{uuid4().hex[:8]}"
+    backup_dir = runs_dir / f".seed_bak_{session_id}_{uuid4().hex[:8]}"
     installed_target = False
+    moved_backup = False
     try:
         _safe_extract_zip(
             archive_path,
@@ -365,21 +412,62 @@ def _install_archive(
             max_members=max_members,
             max_uncompressed=max_uncompressed,
         )
-        if registry.has_session(session_id) or target_dir.exists():
-            return False
-        staging_dir.rename(target_dir)
-        installed_target = True
-        record = registry.restore_from_directory(session_id)
-        if record is None:
-            raise ValueError(f"Extracted archive for '{session_id}' is not a valid session")
-        if not (target_dir / "session.json").is_file():
-            registry.persist(session_id, record)
-        installed_target = False
-        return True
+        if expected_sha256:
+            (staging_dir / DEMO_SHA256_MARKER).write_text(
+                expected_sha256.lower(), encoding="utf-8"
+            )
+        if not replace_existing:
+            if registry.has_session(session_id) or target_dir.exists():
+                return False
+            staging_dir.rename(target_dir)
+            installed_target = True
+            record = registry.restore_from_directory(session_id)
+            if record is None:
+                raise ValueError(f"Extracted archive for '{session_id}' is not a valid session")
+            if not (target_dir / "session.json").is_file():
+                registry.persist(session_id, record)
+            installed_target = False
+            return True
+
+        # 原子替换既有 demo_* 会话：运行中则放弃替换；替换失败自动回滚备份目录。
+        with registry._lock:  # noqa: SLF001
+            existing = registry._items.get(session_id)  # noqa: SLF001
+            if existing is not None and (existing.run_lock.locked() or existing.is_running()):
+                return False
+            removed_record = registry._items.pop(session_id, None)  # noqa: SLF001
+        try:
+            if target_dir.exists():
+                target_dir.rename(backup_dir)
+                moved_backup = True
+            staging_dir.rename(target_dir)
+            installed_target = True
+            record = registry.restore_from_directory(session_id)
+            if record is None:
+                raise ValueError(f"Extracted archive for '{session_id}' is not a valid session")
+            if not (target_dir / "session.json").is_file():
+                registry.persist(session_id, record)
+            installed_target = False
+            if moved_backup:
+                shutil.rmtree(backup_dir, ignore_errors=True)
+                moved_backup = False
+            return True
+        except Exception:
+            if installed_target and target_dir.exists():
+                shutil.rmtree(target_dir, ignore_errors=True)
+                installed_target = False
+            if moved_backup and backup_dir.exists():
+                backup_dir.rename(target_dir)
+                moved_backup = False
+            if removed_record is not None:
+                with registry._lock:  # noqa: SLF001
+                    registry._items.setdefault(session_id, removed_record)  # noqa: SLF001
+            raise
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
         if installed_target:
             shutil.rmtree(target_dir, ignore_errors=True)
+        if moved_backup and not target_dir.exists() and backup_dir.exists():
+            backup_dir.rename(target_dir)
 
 
 def _seed_from_directory(
@@ -474,9 +562,22 @@ def _seed_from_manifest(
                     entry, max_bundle_bytes=max_bundle_bytes
                 )
                 label = session_id
-                if registry.has_session(session_id):
-                    skipped.append(session_id)
-                    continue
+                already_exists = registry.has_session(session_id)
+                should_upgrade = False
+                if already_exists:
+                    should_upgrade = _needs_demo_upgrade(registry, session_id, expected_sha256)
+                    if not should_upgrade:
+                        skipped.append(session_id)
+                        continue
+                else:
+                    target_dir = (registry.runs_dir / session_id).resolve()
+                    if target_dir.exists():
+                        should_upgrade = _needs_demo_upgrade(
+                            registry, session_id, expected_sha256
+                        )
+                        if not should_upgrade:
+                            skipped.append(session_id)
+                            continue
                 registry.runs_dir.mkdir(parents=True, exist_ok=True)
                 fd, tmp_name = tempfile.mkstemp(
                     prefix=f".demo_{session_id}_", suffix=".zip", dir=registry.runs_dir
@@ -505,6 +606,8 @@ def _seed_from_manifest(
                     tmp_zip,
                     max_members=max_zip_members,
                     max_uncompressed=max_uncompressed_bytes,
+                    expected_sha256=expected_sha256,
+                    replace_existing=should_upgrade,
                 )
                 if installed:
                     seeded.append(session_id)

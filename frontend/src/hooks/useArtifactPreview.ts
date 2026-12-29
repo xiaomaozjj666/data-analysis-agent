@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore, useUIStore } from "../store/useAppStore";
-import { api, describeApiError, requestHeaders } from "../utils/api";
-import { API_URL, PREVIEW_CACHE_MAX } from "../constants";
+import { api, describeApiError, fetchWithRetry } from "../utils/api";
+import { PREVIEW_CACHE_MAX } from "../constants";
 import type { Artifact, Session } from "../types";
 
 // 编辑请求体构造：颜色只在用户主动修改过色块时才随请求发送。图表
@@ -91,6 +91,7 @@ function useArtifactPreview(): UseArtifactPreviewResult {
   } = useAppStore();
 
   const previewController = useRef<AbortController | null>(null);
+  const compareController = useRef<AbortController | null>(null);
   // 预览 HTML LRU 缓存：每个图表 HTML 完全自包含（含 Plotly.js ~3.5MB），
   // 重复打开同一图表时秒开，避免重新 fetch + 解析。最多缓存 5 条。
   const previewCacheRef = useRef<Map<string, { html: string; etag: string }>>(new Map());
@@ -214,30 +215,47 @@ function useArtifactPreview(): UseArtifactPreviewResult {
     try {
       // 预览仍使用请求头鉴权，主访问令牌不会进入 URL、历史记录或服务器 access log。
       // 服务端返回完全离线的文档，再交给无同源权限的 sandbox iframe 执行。
-      const reqHeaders = cached?.etag
-        ? requestHeaders({ "If-None-Match": cached.etag })
-        : requestHeaders();
-      const response = await fetch(`${API_URL}${item.preview_url}`, {
-        headers: reqHeaders,
-        signal: controller.signal,
-      });
+      // 使用 fetchWithRetry：20s 单次超时覆盖建连与大体积 HTML 正文读取，偶发卡死或
+      // 反代 502/503/504 时自动在新连接上重试 2 次。
+      const fetched = await fetchWithRetry(
+        item.preview_url,
+        {
+          headers: cached?.etag ? { "If-None-Match": cached.etag } : undefined,
+          signal: controller.signal,
+          timeoutMs: 20_000,
+          retries: 2,
+        },
+        async (response) => {
+          if (response.status === 304 && cached) {
+            return { notModified: true as const, status: 304, ok: true, etag: cached.etag, html: "" };
+          }
+          const html = await response.text();
+          return {
+            notModified: false as const,
+            status: response.status,
+            ok: response.ok,
+            etag: response.headers.get("etag") || "",
+            html,
+          };
+        },
+      );
       // 304：文件未变，直接复用内存缓存（已是编码正确的 HTML）。
-      if (response.status === 304 && cached) {
+      if (fetched.notModified && cached) {
         previewCacheRef.current.delete(cacheKey);
         previewCacheRef.current.set(cacheKey, cached); // LRU 触活
         setPreviewHtml(prepareHtml(cached.html));
         setPreviewLoading(false);
         return;
       }
-      const html = await response.text();
-      if (!response.ok) {
+      const { html } = fetched;
+      if (!fetched.ok) {
         let payload: unknown = html;
         try {
           payload = JSON.parse(html);
         } catch {
           // 非 JSON 错误正文交给统一错误描述处理。
         }
-        throw new Error(describeApiError(payload, response.status));
+        throw new Error(describeApiError(payload, fetched.status));
       }
       // 写入缓存前校验：拒绝缓存非自包含的 HTML，防止坏 HTML 在 LRU 中
       // 长期复用导致后续每次打开都空白。
@@ -246,8 +264,7 @@ function useArtifactPreview(): UseArtifactPreviewResult {
       }
       // 缓存结果：带上 ETag，下次打开时用于条件请求校验新鲜度。
       // 超过上限时淘汰 Map 中最旧（最久未使用）的条目。
-      const etag = response.headers.get("etag") || "";
-      previewCacheRef.current.set(cacheKey, { html, etag });
+      previewCacheRef.current.set(cacheKey, { html, etag: fetched.etag });
       if (previewCacheRef.current.size > PREVIEW_CACHE_MAX) {
         const oldest = previewCacheRef.current.keys().next().value;
         if (oldest !== undefined) previewCacheRef.current.delete(oldest);
@@ -268,7 +285,9 @@ function useArtifactPreview(): UseArtifactPreviewResult {
       const error = err as Error;
       if (error.name !== "AbortError") {
         setPreviewLoading(false);
-        setPreviewError(`图表加载失败：${error.message}`);
+        const msg =
+          error.name === "TimeoutError" ? "预览加载超时，请稍后重试。" : error.message;
+        setPreviewError(`图表加载失败：${msg}`);
       }
     } finally {
       if (previewController.current === controller) previewController.current = null;
@@ -278,6 +297,8 @@ function useArtifactPreview(): UseArtifactPreviewResult {
   const closeArtifactPreview = useCallback(() => {
     previewController.current?.abort();
     previewController.current = null;
+    compareController.current?.abort();
+    compareController.current = null;
     // 关闭预览时清理 onLoad 超时定时器，避免定时器在模态关闭后仍触发错误态。
     if (loadTimeoutRef.current !== null) {
       window.clearTimeout(loadTimeoutRef.current);
@@ -315,6 +336,7 @@ function useArtifactPreview(): UseArtifactPreviewResult {
         loadTimeoutRef.current = null;
       }
       previewController.current?.abort();
+      compareController.current?.abort();
     };
   }, []);
 
@@ -342,39 +364,59 @@ function useArtifactPreview(): UseArtifactPreviewResult {
   // 与主预览共享 previewCacheRef，切换主图与对比图时互不重复请求。
   const loadCompareChart = useCallback(async (item: Artifact) => {
     if (!item.preview_url) return;
+    compareController.current?.abort();
+    const controller = new AbortController();
+    compareController.current = controller;
     setCompareItem(item);
     setCompareLoading(true);
     setCompareHtml("");
     const cacheKey = item.preview_url;
     const cached = previewCacheRef.current.get(cacheKey);
     try {
-      const reqHeaders = cached?.etag
-        ? requestHeaders({ "If-None-Match": cached.etag })
-        : requestHeaders();
-      const response = await fetch(`${API_URL}${item.preview_url}`, {
-        headers: reqHeaders,
-      });
+      const fetched = await fetchWithRetry(
+        item.preview_url,
+        {
+          headers: cached?.etag ? { "If-None-Match": cached.etag } : undefined,
+          signal: controller.signal,
+          timeoutMs: 20_000,
+          retries: 2,
+        },
+        async (response) => {
+          if (response.status === 304 && cached) {
+            return { notModified: true as const, ok: true, etag: cached.etag, html: "" };
+          }
+          const html = await response.text();
+          return {
+            notModified: false as const,
+            ok: response.ok,
+            etag: response.headers.get("etag") || "",
+            html,
+          };
+        },
+      );
+      if (controller.signal.aborted) return;
       // 304：文件未变，复用缓存（已校验过的正确 HTML）。
-      if (response.status === 304 && cached) {
+      if (fetched.notModified && cached) {
         previewCacheRef.current.delete(cacheKey);
         previewCacheRef.current.set(cacheKey, cached); // LRU 触活
         setCompareHtml(prepareHtml(cached.html));
         return;
       }
-      const html = await response.text();
-      if (response.ok && isValidPreviewHtml(html)) {
-        const etag = response.headers.get("etag") || "";
-        previewCacheRef.current.set(cacheKey, { html, etag });
+      if (fetched.ok && isValidPreviewHtml(fetched.html)) {
+        previewCacheRef.current.set(cacheKey, { html: fetched.html, etag: fetched.etag });
         if (previewCacheRef.current.size > PREVIEW_CACHE_MAX) {
           const oldest = previewCacheRef.current.keys().next().value;
           if (oldest !== undefined) previewCacheRef.current.delete(oldest);
         }
-        setCompareHtml(prepareHtml(html));
+        setCompareHtml(prepareHtml(fetched.html));
       }
     } catch {
       // 对比加载失败时不阻塞主图，静默忽略
     } finally {
-      setCompareLoading(false);
+      if (compareController.current === controller) {
+        compareController.current = null;
+        setCompareLoading(false);
+      }
     }
   }, [isValidPreviewHtml, prepareHtml]);
 
@@ -421,24 +463,28 @@ function useArtifactPreview(): UseArtifactPreviewResult {
     if (!session || !previewItem) return;
     setChartEditSaving(true);
     try {
-      const response = await fetch(
-        `${API_URL}/api/sessions/${session.id}/artifacts/${encodeURIComponent(previewItem.name)}/edit`,
+      await fetchWithRetry(
+        `/api/sessions/${session.id}/artifacts/${encodeURIComponent(previewItem.name)}/edit`,
         {
           method: "PUT",
-          headers: requestHeaders({ "Content-Type": "application/json" }),
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(buildChartEditPayload(chartEditTitle || undefined, chartEditColor, chartEditColorTouched)),
+          timeoutMs: 30_000,
+          retries: 0,
+        },
+        async (response) => {
+          if (!response.ok) {
+            const raw = await response.text().catch(() => "");
+            let payload: unknown = raw;
+            try {
+              payload = JSON.parse(raw);
+            } catch {
+              // 非 JSON 错误正文交给 describeApiError 处理
+            }
+            throw new Error(describeApiError(payload, response.status));
+          }
         },
       );
-      if (!response.ok) {
-        const raw = await response.text().catch(() => "");
-        let payload: unknown = raw;
-        try {
-          payload = JSON.parse(raw);
-        } catch {
-          // 非 JSON 错误正文交给 describeApiError 处理
-        }
-        throw new Error(describeApiError(payload, response.status));
-      }
       // 仅清除被编辑图表的缓存条目，保留其他图表的缓存（LRU 设计）。
       // 之前用 clear() 会清空全部缓存，导致其他已缓存图表需重新 fetch ~3.5MB。
       if (previewItem.preview_url) {

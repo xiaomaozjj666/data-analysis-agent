@@ -566,7 +566,10 @@ def test_seed_from_remote_manifest_with_redirect_and_sha256(
         assert bundle_downloads == 2
         assert not list(runs_dir.glob(".demo_*.zip"))
 
-        # 二次运行完全幂等：不重复下载任何 bundle
+        # 二次运行完全幂等：不重复下载任何 bundle，且磁盘已写入 .demo_sha256 标记
+        assert (runs_dir / "demo_01_ecommerce" / demo_seed.DEMO_SHA256_MARKER).read_text(
+            encoding="utf-8"
+        ).strip() == sha1
         status2 = demo_seed.seed_demo_sessions(
             registry,
             manifest_url="https://github.com/org/repo/releases/download/v1/demo-manifest.json",
@@ -576,6 +579,139 @@ def test_seed_from_remote_manifest_with_redirect_and_sha256(
         assert status2["seeded"] == []
         assert status2["skipped"] == ["demo_01_ecommerce", "demo_02_finance"]
         assert bundle_downloads == 2
+
+
+def test_seed_from_remote_manifest_auto_upgrades_stale_demo_and_rolls_back_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(demo_seed.socket, "getaddrinfo", _public_dns)
+    runs_dir = tmp_path / "runs"
+    registry = SessionRegistry(runs_dir, max_sessions=20, ttl_hours=24)
+
+    # 1. 模拟旧版持久化磁盘中已存在的 demo_* 会话（无 .demo_sha256 标记 + 旧标题/旧产物）
+    old_zip, _ = _make_session_zip_bytes(
+        session_id="demo_01_ecommerce",
+        title="旧版电商演示",
+        extra_files={"artifacts/old_chart.html": b"<html>old</html>"},
+    )
+    old_archive = tmp_path / "old.zip"
+    old_archive.write_bytes(old_zip)
+    assert demo_seed._install_archive(registry, "demo_01_ecommerce", old_archive) is True
+    assert not (runs_dir / "demo_01_ecommerce" / demo_seed.DEMO_SHA256_MARKER).exists()
+
+    # 2. 同时准备一个非 demo_* 用户会话与一个运行中的 demo_* 会话，确认绝不被覆盖
+    user_zip, _ = _make_session_zip_bytes(session_id="user_custom_01", title="用户真实会话")
+    user_archive = tmp_path / "user.zip"
+    user_archive.write_bytes(user_zip)
+    assert demo_seed._install_archive(registry, "user_custom_01", user_archive) is True
+
+    running_zip, _ = _make_session_zip_bytes(session_id="demo_02_busy", title="运行中旧演示")
+    running_archive = tmp_path / "busy.zip"
+    running_archive.write_bytes(running_zip)
+    assert demo_seed._install_archive(registry, "demo_02_busy", running_archive) is True
+    busy_rec = registry.get("demo_02_busy")
+    busy_rec.run_lock.acquire()
+
+    # 3. 远端发布新版 demo_01（SHA 变化）、尝试覆盖 user_custom_01 与 demo_02_busy
+    new_zip, new_sha = _make_session_zip_bytes(
+        session_id="demo_01_ecommerce",
+        title="新版大厂配色演示",
+        extra_files={"artifacts/new_chart.html": b"<html>new</html>"},
+    )
+    new_busy_zip, new_busy_sha = _make_session_zip_bytes(
+        session_id="demo_02_busy", title="不应覆盖运行中会话"
+    )
+    manifest_v2 = {
+        "version": 1,
+        "bundles": [
+            {
+                "session_id": "demo_01_ecommerce",
+                "url": "https://cdn.example/demo_01_v2.zip",
+                "sha256": new_sha,
+                "size": len(new_zip),
+            },
+            {
+                "session_id": "user_custom_01",
+                "url": "https://cdn.example/demo_01_v2.zip",
+                "sha256": new_sha,
+                "size": len(new_zip),
+            },
+            {
+                "session_id": "demo_02_busy",
+                "url": "https://cdn.example/demo_02_v2.zip",
+                "sha256": new_busy_sha,
+                "size": len(new_busy_zip),
+            },
+        ],
+    }
+
+    def handler_v2(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("manifest.json"):
+            return httpx.Response(200, json=manifest_v2)
+        if url.endswith("demo_01_v2.zip"):
+            return httpx.Response(200, content=new_zip)
+        if url.endswith("demo_02_v2.zip"):
+            return httpx.Response(200, content=new_busy_zip)
+        return httpx.Response(404)
+
+    try:
+        with httpx.Client(transport=httpx.MockTransport(handler_v2), follow_redirects=False) as client:
+            status = demo_seed.seed_demo_sessions(
+                registry, manifest_url="https://cdn.example/manifest.json", client=client
+            )
+    finally:
+        busy_rec.run_lock.release()
+
+    assert status["status"] == "ready"
+    assert status["seeded"] == ["demo_01_ecommerce"]
+    assert status["skipped"] == ["user_custom_01", "demo_02_busy"]
+    assert registry.get("demo_01_ecommerce").title == "新版大厂配色演示"
+    assert (runs_dir / "demo_01_ecommerce" / "artifacts" / "new_chart.html").is_file()
+    assert not (runs_dir / "demo_01_ecommerce" / "artifacts" / "old_chart.html").exists()
+    assert (runs_dir / "demo_01_ecommerce" / demo_seed.DEMO_SHA256_MARKER).read_text(
+        encoding="utf-8"
+    ).strip() == new_sha
+    assert registry.get("user_custom_01").title == "用户真实会话"
+    assert registry.get("demo_02_busy").title == "运行中旧演示"
+    assert not list(runs_dir.glob(".seed_*"))
+
+    # 4. 升级包损坏（缺少 input/）时自动回滚，已安装的 v2 演示保持完好无损
+    broken_buf = io.BytesIO()
+    with zipfile.ZipFile(broken_buf, "w") as zf:
+        zf.writestr("session.json", b'{"id": "demo_01_ecommerce"}')
+    broken_zip = broken_buf.getvalue()
+    broken_sha = hashlib.sha256(broken_zip).hexdigest()
+    manifest_v3_broken = {
+        "version": 1,
+        "bundles": [
+            {
+                "session_id": "demo_01_ecommerce",
+                "url": "https://cdn.example/demo_01_broken.zip",
+                "sha256": broken_sha,
+                "size": len(broken_zip),
+            }
+        ],
+    }
+
+    def handler_v3(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("manifest.json"):
+            return httpx.Response(200, json=manifest_v3_broken)
+        return httpx.Response(200, content=broken_zip)
+
+    with httpx.Client(transport=httpx.MockTransport(handler_v3), follow_redirects=False) as client:
+        status_broken = demo_seed.seed_demo_sessions(
+            registry, manifest_url="https://cdn.example/manifest.json", client=client
+        )
+
+    assert status_broken["status"] == "error"
+    assert status_broken["failed"] == ["demo_01_ecommerce"]
+    assert registry.get("demo_01_ecommerce").title == "新版大厂配色演示"
+    assert (runs_dir / "demo_01_ecommerce" / "artifacts" / "new_chart.html").is_file()
+    assert (runs_dir / "demo_01_ecommerce" / demo_seed.DEMO_SHA256_MARKER).read_text(
+        encoding="utf-8"
+    ).strip() == new_sha
+    assert not list(runs_dir.glob(".seed_*"))
 
 
 def test_seed_from_remote_manifest_handles_sha256_mismatch_size_mismatch_and_manifest_error(

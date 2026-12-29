@@ -1105,6 +1105,7 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
       setFailed(false);
     }
     let disposed = false;
+    const controller = new AbortController();
     let chart: { resize: () => void; dispose: () => void } | null = null;
     let observer: ResizeObserver | null = null;
 
@@ -1123,7 +1124,9 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
         }
         if (!optionRef.current) {
           const jsonUrl = previewUrl.replace(/\/preview$/, "/echarts-json");
-          const cleaned = await fetchJsonWithTimeout<Record<string, unknown>>(jsonUrl);
+          const cleaned = await fetchJsonWithTimeout<Record<string, unknown>>(jsonUrl, 12_000, {
+            signal: controller.signal,
+          });
           if (disposed) return;
           if (cleaned) optionRef.current = stripFunctions(cleaned) as Record<string, unknown>;
         }
@@ -1169,6 +1172,7 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
 
     return () => {
       disposed = true;
+      controller.abort();
       observer?.disconnect();
       if (chart) {
         chart.dispose();

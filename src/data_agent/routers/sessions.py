@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -168,7 +169,7 @@ def list_sessions(limit: int = 30) -> dict[str, Any]:
 
 
 @router.post("/api/sessions", status_code=201)
-async def create_session(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+def create_session(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
     from data_agent import api
     from data_agent.workspace import DataWorkspace
 
@@ -798,7 +799,7 @@ async def import_session(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
                         detail=f"归档过大（上限 {_MAX_IMPORT_BYTES // 1024 // 1024}MB）。",
                     )
                 target.write(chunk)
-        try:
+        def _extract_and_validate() -> None:
             with zipfile.ZipFile(tmp_zip) as bundle:
                 members = bundle.infolist()
                 if len(members) > _MAX_ZIP_MEMBERS:
@@ -816,6 +817,9 @@ async def import_session(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
                     if total_size > _MAX_UNCOMPRESSED_BYTES:
                         raise HTTPException(status_code=400, detail="归档解压后过大（上限 1GB）。")
                 bundle.extractall(root)
+
+        try:
+            await asyncio.to_thread(_extract_and_validate)
         except zipfile.BadZipFile as exc:
             shutil.rmtree(root, ignore_errors=True)
             raise HTTPException(status_code=400, detail="无效的 ZIP 文件。") from exc
@@ -826,7 +830,7 @@ async def import_session(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
         raise
     finally:
         tmp_zip.unlink(missing_ok=True)
-    record = api.registry.restore_from_directory(session_id)
+    record = await asyncio.to_thread(api.registry.restore_from_directory, session_id)
     if record is None:
         # manifest 损坏或缺少 input 文件：清理临时目录并返回 400。
         shutil.rmtree(root, ignore_errors=True)

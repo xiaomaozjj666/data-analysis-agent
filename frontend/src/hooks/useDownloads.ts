@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
-import { describeApiError, requestHeaders } from "../utils/api";
+import { describeApiError, fetchWithRetry, requestHeaders } from "../utils/api";
 import { wait } from "../utils/format";
 import { API_URL } from "../constants";
 import type { Artifact, HistorySessionItem } from "../types";
@@ -101,17 +101,20 @@ function useDownloads(): UseDownloadsResult {
   const exportSession = useCallback(async (item: HistorySessionItem) => {
     setExportingSessionId(item.id);
     try {
-      const response = await fetch(`${API_URL}/api/sessions/${item.id}/export`, {
-        headers: requestHeaders(),
-      });
-      if (!response.ok) {
-        const contentType = response.headers.get("content-type") || "";
-        const payload: unknown = contentType.includes("application/json")
-          ? await response.json().catch(() => ({}))
-          : await response.text().catch(() => "");
-        throw new Error(describeApiError(payload, response.status));
-      }
-      const blob = await response.blob();
+      const blob = await fetchWithRetry(
+        `/api/sessions/${item.id}/export`,
+        { timeoutMs: 120_000, retries: 1 },
+        async (response) => {
+          if (!response.ok) {
+            const contentType = response.headers.get("content-type") || "";
+            const payload: unknown = contentType.includes("application/json")
+              ? await response.json().catch(() => ({}))
+              : await response.text().catch(() => "");
+            throw new Error(describeApiError(payload, response.status));
+          }
+          return response.blob();
+        },
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

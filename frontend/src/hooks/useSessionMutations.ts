@@ -1,7 +1,6 @@
 import { useCallback, useState } from "react";
 import type { RefObject } from "react";
-import { API_URL } from "../constants";
-import { cleanupEmptySessions as cleanupEmptySessionsApi, describeApiError, requestHeaders } from "../utils/api";
+import { cleanupEmptySessions as cleanupEmptySessionsApi, describeApiError, fetchWithRetry } from "../utils/api";
 import { useAppStore } from "../store/useAppStore";
 import type { HistorySessionItem, Session } from "../types";
 
@@ -41,16 +40,22 @@ export function useSessionMutations({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const response = await fetch(`${API_URL}/api/sessions/import`, {
-        method: "POST",
-        headers: requestHeaders(),
-        body: formData,
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({})) as { detail?: string };
-        throw new Error(payload.detail || "导入失败");
-      }
-      const sessionPayload = await response.json() as Session;
+      const sessionPayload = await fetchWithRetry(
+        "/api/sessions/import",
+        {
+          method: "POST",
+          body: formData,
+          timeoutMs: 120_000,
+          retries: 0,
+        },
+        async (response) => {
+          if (!response.ok) {
+            const payload = await response.json().catch(() => ({})) as { detail?: string };
+            throw new Error(payload.detail || "导入失败");
+          }
+          return response.json() as Promise<Session>;
+        },
+      );
       await fetchHistory();
       selectSession({ id: sessionPayload.id, filename: sessionPayload.filename, analysis_status: sessionPayload.analysis_status } as HistorySessionItem);
     } catch (err) {
@@ -65,17 +70,23 @@ export function useSessionMutations({
   // 重新上传数据开始新分析，避免停留在已失效的会话视图上。
   const deleteSession = useCallback(async (item: HistorySessionItem) => {
     try {
-      const response = await fetch(`${API_URL}/api/sessions/${item.id}`, {
-        method: "DELETE",
-        headers: requestHeaders(),
-      });
-      if (!response.ok) {
-        const contentType = response.headers.get("content-type") || "";
-        const payload: unknown = contentType.includes("application/json")
-          ? await response.json().catch(() => ({}))
-          : await response.text().catch(() => "");
-        throw new Error(describeApiError(payload, response.status));
-      }
+      await fetchWithRetry(
+        `/api/sessions/${item.id}`,
+        {
+          method: "DELETE",
+          timeoutMs: 30_000,
+          retries: 0,
+        },
+        async (response) => {
+          if (!response.ok) {
+            const contentType = response.headers.get("content-type") || "";
+            const payload: unknown = contentType.includes("application/json")
+              ? await response.json().catch(() => ({}))
+              : await response.text().catch(() => "");
+            throw new Error(describeApiError(payload, response.status));
+          }
+        },
+      );
       // 删除的是当前会话：清空状态回到空工作台
       if (session?.id === item.id) {
         setSession(null);
@@ -103,16 +114,23 @@ export function useSessionMutations({
   // 空串视为清除自定义标题（回退 filename），后端会存 None。
   const renameSession = useCallback(async (item: HistorySessionItem, title: string) => {
     try {
-      const response = await fetch(`${API_URL}/api/sessions/${item.id}`, {
-        method: "PATCH",
-        headers: { ...requestHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ title }),
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({})) as { detail?: string };
-        throw new Error(payload.detail || "重命名失败");
-      }
-      const data = await response.json() as { title: string };
+      const data = await fetchWithRetry(
+        `/api/sessions/${item.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title }),
+          timeoutMs: 30_000,
+          retries: 0,
+        },
+        async (response) => {
+          if (!response.ok) {
+            const payload = await response.json().catch(() => ({})) as { detail?: string };
+            throw new Error(payload.detail || "重命名失败");
+          }
+          return response.json() as Promise<{ title: string }>;
+        },
+      );
       // 乐观更新 history 列表中该 item 的 title
       const updated = (history || []).map((s) => s.id === item.id ? { ...s, title: data.title || undefined } : s);
       setHistory(updated);
