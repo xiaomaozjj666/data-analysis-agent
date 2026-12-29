@@ -799,11 +799,14 @@ describe("PlotlyThumb component", () => {
     }
   });
 
-  it("suppresses Plotly native .hoverlayer in thumbnail preview CSS only", () => {
+  it("suppresses Plotly native .hoverlayer and 3D .hovertext in thumbnail preview CSS only", () => {
     const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../styles/artifacts.css");
     const css = readFileSync(cssPath, "utf8");
     expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*visibility:\s*hidden\s*!important/);
     expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*opacity:\s*0\s*!important/);
     expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*pointer-events:\s*none\s*!important/);
+    expect(css).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*visibility:\s*hidden\s*!important/);
+    expect(css).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*opacity:\s*0\s*!important/);
+    expect(css).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*pointer-events:\s*none\s*!important/);
   });
 });

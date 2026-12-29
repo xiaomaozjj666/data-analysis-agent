@@ -54,9 +54,10 @@ describe("移动端响应式与布局防回归契约", () => {
     expect(schedulesCss).toMatch(/^\.language-select::picker-icon\s*\{\s*display:\s*none;\s*\}/m);
   });
 
-  it("ECharts 缩略图容器裁切圆角并同时约束 SVG 与 WebGL canvas", () => {
+  it("ECharts 缩略图容器裁切圆角并同时约束 SVG 与 WebGL canvas，Plotly 缩略图同时抑制 2D .hoverlayer 与 3D .hovertext", () => {
     expect(artifactsCss).toMatch(/\.echart-thumb\s*\{[^}]*overflow:\s*hidden;/);
     expect(artifactsCss).toMatch(/\.echart-thumb\s+canvas\s*\{[^}]*border-radius:\s*4px;/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*visibility:\s*hidden\s*!important;/);
   });
 
   it("移动端追问输入区保留文档流、预览头按钮防溢出且隐藏超窄屏对比按钮", () => {
