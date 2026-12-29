@@ -227,6 +227,12 @@ function simplifyNonDensityTraces(
   fontColor: string,
 ): unknown[] {
   if (!Array.isArray(data)) return data;
+  const hasSurface3d =
+    is3d &&
+    data.some((trace) => {
+      const t = asRecord(trace)?.type;
+      return t === "surface" || t === "mesh3d";
+    });
   return data.map((trace) => {
     const record = asRecord(trace);
     if (!record || typeof record.type !== "string") {
@@ -235,11 +241,32 @@ function simplifyNonDensityTraces(
     if (is3d && PLOTLY_3D_TRACE_TYPES.has(record.type)) {
       const copy: Record<string, unknown> = { ...record, showscale: false };
       delete copy.colorbar;
-      const marker = asRecord(copy.marker);
-      if (marker) {
+      if (record.type === "surface" && typeof copy.opacity === "number" && copy.opacity < 0.94) {
+        copy.opacity = 0.94;
+      }
+      if (record.type === "scatter3d") {
+        // Plotly WebGL gl-scatter3d 在小画布（尤其 Windows HiDPI）下会把常规 marker.size
+        // 放大成 ~14px 实心圆球，叠加在 surface 上时会把整个 3D 曲面盖成一团气泡。
+        // 缩略图内收小散点半径与透明度：有曲面衬底时退成轻盈采样点，独立 3D 散点图保留清晰点云。
+        const marker = asRecord(copy.marker) ?? {};
         const nextMarker: Record<string, unknown> = { ...marker, showscale: false };
         delete nextMarker.colorbar;
+        const rawSize = nextMarker.size ?? (hasSurface3d ? 3.2 : 4);
+        nextMarker.size = hasSurface3d
+          ? scaleMarkerSize(rawSize, 0.25, 0.7, 1.0)
+          : scaleMarkerSize(rawSize, 0.45, 1.2, 2.2);
+        if (hasSurface3d) {
+          const rawOpacity = typeof nextMarker.opacity === "number" ? nextMarker.opacity : 0.72;
+          nextMarker.opacity = Math.min(rawOpacity, 0.62);
+        }
         copy.marker = nextMarker;
+      } else {
+        const marker = asRecord(copy.marker);
+        if (marker) {
+          const nextMarker: Record<string, unknown> = { ...marker, showscale: false };
+          delete nextMarker.colorbar;
+          copy.marker = nextMarker;
+        }
       }
       return copy;
     }
@@ -542,12 +569,38 @@ export function simplifyPlotlyForThumb(
       }
     }
   }
-  // 3D 场景：铺满 domain、背景与轴墙同步主题色，显式置空轴标题防止 Plotly 回填默认 X/Y/Z
+  // 3D 场景：铺满 domain、背景与轴墙同步主题色，显式置空轴标题防止 Plotly 回填默认 X/Y/Z；
+  // 适度拉近过远的相机视距（保持视角不变），让 3D 曲面/点云在迷你画布中饱满居中且不裁切。
   const scene = asRecord(layout.scene);
   if (scene) {
     const sceneCopy: Record<string, unknown> = { ...scene };
     sceneCopy.domain = { x: [0, 1], y: [0, 1] };
     sceneCopy.bgcolor = theme.paper;
+    const camera = asRecord(sceneCopy.camera);
+    const eye = asRecord(camera?.eye);
+    if (
+      eye &&
+      typeof eye.x === "number" &&
+      Number.isFinite(eye.x) &&
+      typeof eye.y === "number" &&
+      Number.isFinite(eye.y) &&
+      typeof eye.z === "number" &&
+      Number.isFinite(eye.z)
+    ) {
+      const dist = Math.hypot(eye.x, eye.y, eye.z);
+      if (dist > 2.12) {
+        const scale = 2.06 / dist;
+        sceneCopy.camera = {
+          ...camera,
+          eye: {
+            x: Number((eye.x * scale).toFixed(3)),
+            y: Number((eye.y * scale).toFixed(3)),
+            z: Number((eye.z * scale).toFixed(3)),
+          },
+        };
+      }
+    }
+    const sceneGrid = isDark ? theme.grid : "#d5dfdc";
     for (const key of ["xaxis", "yaxis", "zaxis"]) {
       const axis = asRecord(sceneCopy[key]);
       const copy: Record<string, unknown> = axis ? { ...axis } : {};
@@ -555,9 +608,9 @@ export function simplifyPlotlyForThumb(
       copy.showticklabels = false;
       copy.showspikes = false;
       copy.backgroundcolor = theme.paper;
-      copy.gridcolor = theme.grid;
+      copy.gridcolor = sceneGrid;
       copy.zerolinecolor = theme.zeroLine;
-      copy.linecolor = theme.grid;
+      copy.linecolor = sceneGrid;
       copy.tickfont = {
         ...(asRecord(copy.tickfont) ?? {}),
         size: 7,

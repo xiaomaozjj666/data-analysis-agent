@@ -22,7 +22,7 @@
 }
 
 /* 缩略图容器：固定高度，点击触发预览；背景使用 subtle 底色避免透明 PNG 视觉割裂 */
-.chart-thumbnail { position: relative; height: 140px; display: flex; align-items: center; justify-content: center; background: var(--canvas-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); overflow: hidden; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
+.chart-thumbnail { position: relative; height: 168px; display: flex; align-items: center; justify-content: center; background: var(--canvas-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); overflow: hidden; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
 .chart-thumbnail:hover { border-color: var(--accent-fg); box-shadow: var(--shadow-sm); }
 /* 缩略图四周留 8px 呼吸边距并加圆角：Plotly 导出的 PNG 是白底，
    在深色主题下也像一张"嵌入的图表卡片"而非突兀白块 */
@@ -31,7 +31,7 @@
 
 /* 图标回退：无缩略图（ECharts 或 Plotly 渲染失败）时展示类型图标。
    淡网格底纹模拟"图纸"，图标 + 提示小字居中，消除空旷的"未加载"感。 */
-.chart-icon { position: relative; height: 140px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--canvas-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); color: var(--accent-fg); cursor: pointer; overflow: hidden; transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
+.chart-icon { position: relative; height: 168px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--canvas-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); color: var(--accent-fg); cursor: pointer; overflow: hidden; transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
 .chart-icon::before {
   content: "";
   position: absolute;
@@ -65,6 +65,7 @@
 .plotly-thumb { height: calc(100% - 8px); aspect-ratio: 16 / 10; max-width: calc(100% - 8px); border-radius: 4px; background: #fbfaf5; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); overflow: hidden; }
 .plotly-thumb .plotly-graph-div { width: 100% !important; height: 100% !important; }
 .plotly-thumb .hoverlayer { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
+.plotly-thumb .sankey text { text-shadow: none !important; }
 [data-theme="dark"] .plotly-thumb { background: var(--canvas-subtle); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
 
 /* Plotly 缩略图零遮挡侧翼提示卡（通过 Portal 挂载到 body，样式与 ECharts 缩略图浮窗保持一致） */

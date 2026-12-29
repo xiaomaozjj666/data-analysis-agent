@@ -315,11 +315,12 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect(wfRes.layout.margin).toEqual({ l: 36, r: 8, t: 14, b: 22 });
   });
 
-  it("3D scene 缩略图使用紧凑边距、铺满 domain 并隐藏 surface/scatter3d colorbar", () => {
+  it("3D scene 缩略图使用紧凑边距、铺满 domain、收小叠加 scatter3d 点径并适度拉近过远视距", () => {
     const surfaceFig = {
       data: [
         {
           type: "surface",
+          opacity: 0.88,
           z: [[90, 95], [92, 97]],
           colorbar: { len: 0.78, thickness: 12, title: { text: "良率(%)" } },
         },
@@ -328,13 +329,14 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
           x: [180, 190],
           y: [3, 4],
           z: [91, 96],
-          marker: { size: 3.2, showscale: true, colorbar: { thickness: 10 } },
+          marker: { size: 3.2, opacity: 0.72, showscale: true, colorbar: { thickness: 10 } },
         },
       ],
       layout: {
         title: { text: "温度 × 压力 × 良率 3D 曲面" },
         margin: { l: 8, r: 72, t: 68, b: 8 },
         scene: {
+          camera: { eye: { x: 1.65, y: -1.55, z: 0.95 } },
           domain: { x: [0, 0.9], y: [0, 1] },
           xaxis: { title: { text: "温度 (°C)" } },
           yaxis: { title: { text: "压力 (bar)" } },
@@ -348,6 +350,8 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     const lightScene = light.layout.scene as Record<string, unknown>;
     expect(lightScene.domain).toEqual({ x: [0, 1], y: [0, 1] });
     expect(lightScene.bgcolor).toBe("#fbfaf5");
+    const lightEye = (lightScene.camera as { eye: { x: number; y: number; z: number } }).eye;
+    expect(Math.hypot(lightEye.x, lightEye.y, lightEye.z)).toBeCloseTo(2.06, 2);
     for (const axisKey of ["xaxis", "yaxis", "zaxis"]) {
       const axis = lightScene[axisKey] as Record<string, unknown>;
       expect(axis.title).toEqual({ text: "" });
@@ -358,9 +362,27 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     const [surfaceTrace, scatterTrace] = light.data as Array<Record<string, unknown>>;
     expect(surfaceTrace.showscale).toBe(false);
     expect(surfaceTrace.colorbar).toBeUndefined();
+    expect(surfaceTrace.opacity).toBe(0.94);
     expect(scatterTrace.showscale).toBe(false);
-    expect((scatterTrace.marker as Record<string, unknown>).showscale).toBe(false);
-    expect((scatterTrace.marker as Record<string, unknown>).colorbar).toBeUndefined();
+    const scatterMarker = scatterTrace.marker as Record<string, unknown>;
+    expect(scatterMarker.showscale).toBe(false);
+    expect(scatterMarker.colorbar).toBeUndefined();
+    // 与 surface 叠加时 scatter3d 点径缩细至 ~0.8，避免 WebGL 大球盖死响应曲面
+    expect(scatterMarker.size).toBe(0.8);
+    expect(scatterMarker.opacity).toBe(0.62);
+
+    // 独立 scatter3d（无 surface 衬底）保留更易读的点云尺寸
+    const standaloneScatter = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "scatter3d", x: [1, 2], y: [3, 4], z: [5, 6], marker: { size: 4, opacity: 0.85 } }],
+        layout: { scene: { camera: { eye: { x: 1.1, y: -1.1, z: 0.8 } } } },
+      },
+      false,
+    );
+    const standaloneMarker = (standaloneScatter.data[0] as Record<string, unknown>).marker as Record<string, unknown>;
+    expect(standaloneMarker.size).toBe(1.8);
+    expect(standaloneMarker.opacity).toBe(0.85);
+    expect(((standaloneScatter.layout.scene as Record<string, unknown>).camera as { eye: { x: number } }).eye.x).toBe(1.1);
 
     // 暗色模式同步 scene 背景与墙面底色，不污染原 figure
     const dark = simplifyPlotlyForThumb(surfaceFig, true);
@@ -368,6 +390,7 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect(darkScene.bgcolor).toBe("#1c2433");
     expect((darkScene.xaxis as Record<string, unknown>).backgroundcolor).toBe("#1c2433");
     expect((surfaceFig.data[0] as Record<string, unknown>).colorbar).toBeTruthy();
+    expect(((surfaceFig.data[1] as Record<string, unknown>).marker as { size: number }).size).toBe(3.2);
   });
 
   it("密度元数据缺失或损坏时不抛错：能认出的仍精简，认不出的退回通用行为", () => {

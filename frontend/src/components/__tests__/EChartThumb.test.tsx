@@ -206,6 +206,17 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(xLabel.hideOverlap).toBe(true);
     expect(xLabel.fontSize).toBe(8);
     expect(xLabel.margin).toBe(4);
+
+    // 横向柱状图放宽右侧留白，防止 100,000 等末位刻度数字贴边裁切
+    const hbar = simplifyForThumb(
+      {
+        xAxis: { type: "value" },
+        yAxis: { type: "category", data: ["门店A", "门店B"] },
+        series: [{ type: "bar", data: [80000, 100000] }],
+      },
+      false,
+    );
+    expect((hbar.grid as { right: number }).right).toBe(18);
   });
 
   it("keeps compact visualMap for heatmap instead of falling back to a flat color", () => {
@@ -239,31 +250,38 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(/^#[0-9a-f]{6}$/i.test(darkColors[2])).toBe(true);
   });
 
-  it("removes 3D axis names and shrinks tick labels in the mini view", () => {
+  it("hides 3D axis names and colliding tick labels, styles dark/light splitLines, and shrinks scatter3D symbols", () => {
     const option = simplifyForThumb(
       {
         xAxis3D: { name: "销售额", nameGap: 22, axisLabel: { fontSize: 10 } },
         yAxis3D: { name: "利润", nameGap: 22, axisLabel: { fontSize: 10 } },
         zAxis3D: { name: "数量", nameGap: 22, axisLabel: { fontSize: 10 } },
-        series: [{ type: "scatter3D", data: [[1, 2, 3]] }],
+        series: [{ type: "scatter3D", symbolSize: 5, itemStyle: { opacity: 0.85 }, data: [[1, 2, 3]] }],
       },
       false,
     );
+    expect(option.animation).toBe(false);
     expect(option.xAxis3D).toEqual(
       expect.objectContaining({
         name: "",
-        axisLabel: expect.objectContaining({ fontSize: 7, margin: 2 }),
+        axisLabel: expect.objectContaining({ show: false }),
+        axisTick: expect.objectContaining({ show: false }),
+        splitLine: expect.objectContaining({ show: true, lineStyle: expect.objectContaining({ color: "#d8e0dd" }) }),
       }),
     );
     // 显式置空串而非删除：避免 echarts-gl 合并默认轴名 "X"/"Y"/"Z"
     expect((option.xAxis3D as Record<string, unknown>).name).toBe("");
     expect((option.xAxis3D as Record<string, unknown>).nameGap).toBeUndefined();
     expect((option.zAxis3D as Record<string, unknown>).name).toBe("");
+    // 3D 散点点径缩细、不透明度适度柔和，避免密集点云在缩略卡糊成色块
+    const scatterSeries = (option.series as Array<Record<string, unknown>>)[0];
+    expect(scatterSeries.symbolSize).toBe(2.25);
+    expect((scatterSeries.itemStyle as { opacity: number }).opacity).toBe(0.72);
     // 纯 3D 图表不注入多余的 2D grid
     expect(option.grid).toBeUndefined();
   });
 
-  it("centers 3D grid3D viewport, clamps viewControl distance, and disables autoRotate", () => {
+  it("centers 3D grid3D viewport, clamps viewControl distance, styles dark splitLines, and disables autoRotate", () => {
     const option = simplifyForThumb(
       {
         grid3D: {
@@ -291,23 +309,30 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(grid3D.boxWidth).toBe(102);
     expect(grid3D.boxDepth).toBe(84);
     expect(grid3D.boxHeight).toBe(70);
+    expect(grid3D.axisLabel).toEqual({ show: false });
+    expect(grid3D.axisTick).toEqual({ show: false });
+    expect(grid3D.axisPointer).toEqual({ show: false });
+    expect(grid3D.splitLine).toEqual(
+      expect.objectContaining({ show: true, lineStyle: expect.objectContaining({ color: "#d8e0dd" }) }),
+    );
     expect(grid3D.viewControl).toEqual(
       expect.objectContaining({
         alpha: 22,
         beta: 38,
         center: [0, 0, 0],
-        distance: 185,
+        distance: 178,
         autoRotate: false,
       }),
     );
+    expect((option.series as Array<Record<string, unknown>>)[0].symbolSize).toBe(2.2);
     expect(option.grid).toBeUndefined();
 
-    // 数组形式 grid3D + 过大 box 尺寸等比缩放到 16:10 缩略图安全边界，未设置 distance 默认 185
+    // 数组形式 grid3D + 过大 box 尺寸等比缩放到 16:10 缩略图安全边界，未设置 distance 默认 178，暗色同步暗网格
     const multi = simplifyForThumb(
       {
         grid3D: [
           { top: 50, boxWidth: 130, boxDepth: 130, boxHeight: 100, viewControl: { alpha: 20 } },
-          { top: 40, boxWidth: 90, boxDepth: 90, boxHeight: 60, viewControl: { distance: 170 } },
+          { top: 40, boxWidth: 90, boxDepth: 90, boxHeight: 60, viewControl: { distance: 158 } },
         ],
         series: [{ type: "scatter3D", data: [[1, 2, 3]] }],
       },
@@ -317,8 +342,9 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(grids[0].top).toBe(0);
     expect(grids[0].boxHeight).toBeLessThanOrEqual(72);
     expect(grids[0].boxWidth).toBeLessThanOrEqual(105);
-    expect((grids[0].viewControl as { distance: number }).distance).toBe(185);
-    expect((grids[1].viewControl as { distance: number }).distance).toBe(170);
+    expect((grids[0].viewControl as { distance: number }).distance).toBe(178);
+    expect((grids[0].splitLine as { lineStyle: { color: string } }).lineStyle.color).toBe("#333d54");
+    expect((grids[1].viewControl as { distance: number }).distance).toBe(158);
   });
 
   it("tightens treemap, funnel, sankey, and sunburst thumbnails without 2D grid", () => {

@@ -298,12 +298,13 @@ function simplifyForThumb(
   getHostRect?: () => DOMRect | undefined,
 ): Record<string, unknown> {
   const output: Record<string, unknown> = { ...option };
-  // 迷你图不需要的顶层组件
+  // 迷你图不需要的顶层组件；显式关闭动画（delete 会退回 ECharts 默认 animation: true），
+  // 避免卡片滚入视口时出现近 1 秒空白或半绘制过渡帧。
   delete output.title;
   delete output.legend;
   delete output.toolbox;
   delete output.dataZoom;
-  delete output.animation;
+  output.animation = false;
 
   // 文字/轴线随主题：浅色画布（#fbfaf5）用深灰文字，深色画布
   // （#1c2433）用浅灰文字——迷你图首次渲染时读取当前主题。
@@ -426,8 +427,10 @@ function simplifyForThumb(
   else if (output.yAxis) output.yAxis = axisMapper(output.yAxis);
 
   // 3D 轴（xAxis3D 等）：echarts-gl 缺省会把 undefined name 回填成 "X"/"Y"/"Z"，
-  // 显式置空串并去掉 nameGap 避免轴名与刻度在 211×132 小卡里重叠成文字团；
-  // 刻度字号缩到 7px、间距缩到 2px。
+  // 且透视投影下三条 3D 轴的刻度数字在缩略图里必然在角落撞车叠字（如 205/0、0..7 糊成一片）。
+  // 与 Plotly 3D 缩略图保持一致：隐掉轴名、刻度文字与刻度线，仅保留随主题着色的干净 3D 空间网格；
+  // 悬停仍通过侧翼提示卡读取精确三维坐标。
+  const grid3dSplitColor = isDark ? "#333d54" : "#d8e0dd";
   const ax3d = (axis: unknown): unknown => {
     const record = asRecord(axis);
     if (!record) return axis;
@@ -436,14 +439,14 @@ function simplifyForThumb(
     delete a.nameGap;
     a.axisLabel = {
       ...(asRecord(a.axisLabel) ?? {}),
-      fontSize: 7,
-      margin: 2,
-      color: textColor,
+      show: false,
     };
-    a.nameTextStyle = { fontSize: 7 };
-    if (typeof a.axisLine !== "object") {
-      a.axisLine = { lineStyle: { color: axisColor } };
-    }
+    a.axisTick = {
+      ...(asRecord(a.axisTick) ?? {}),
+      show: false,
+    };
+    a.axisLine = { lineStyle: { color: axisColor, width: 1 } };
+    a.splitLine = { show: true, lineStyle: { color: grid3dSplitColor, width: 0.7 } };
     return a;
   };
   for (const key of ["xAxis3D", "yAxis3D", "zAxis3D"]) {
@@ -453,8 +456,9 @@ function simplifyForThumb(
   }
 
   // 3D 容器（grid3D，对象或数组）：全图常带 top: 68 给标题/图例让位，
-  // 落进 132px 高缩略图会吃掉一半以上高度导致 3D 立方体被截断在底边。
-  // 清零四边留白、把相机聚焦到 [0,0,0]、收紧过大视距并关闭自动旋转。
+  // 落进缩略图会吃掉一半以上高度导致 3D 立方体被截断在底边。
+  // 清零四边留白、同步暗/浅色网格线（修复 echarts-gl 暗色下默认刺眼白框）、
+  // 隐藏碰撞刻度/轴指针、聚焦 [0,0,0]、适度拉近视距并关闭自动旋转。
   const normalizeGrid3D = (entry: unknown): unknown => {
     const record = asRecord(entry);
     if (!record) return entry;
@@ -478,16 +482,18 @@ function simplifyForThumb(
 
     const vc = asRecord(copy.viewControl) ?? {};
     const rawDist = typeof vc.distance === "number" && Number.isFinite(vc.distance) ? vc.distance : undefined;
-    const distance = rawDist === undefined ? 185 : rawDist > 195 ? 185 : rawDist;
+    const distance = rawDist === undefined ? 178 : rawDist > 184 ? 178 : rawDist;
     copy.viewControl = {
       ...vc,
       center: [0, 0, 0],
       distance,
       autoRotate: false,
     };
-    if (typeof copy.axisLine !== "object") {
-      copy.axisLine = { lineStyle: { color: axisColor } };
-    }
+    copy.axisLine = { lineStyle: { color: axisColor, width: 1 } };
+    copy.splitLine = { show: true, lineStyle: { color: grid3dSplitColor, width: 0.7 } };
+    copy.axisTick = { show: false };
+    copy.axisLabel = { show: false };
+    copy.axisPointer = { show: false };
     return copy;
   };
   if (Array.isArray(output.grid3D)) output.grid3D = output.grid3D.map(normalizeGrid3D);
@@ -590,7 +596,19 @@ function simplifyForThumb(
       const s = item as Record<string, unknown>;
       const type = typeof s.type === "string" ? s.type : "";
 
-      if (type === "treemap") {
+      if (type === "scatter3D" || type === "scatterGL") {
+        // 3D/GL 密集散点在缩略卡里按 5px 原尺寸会糊成一整条色块，遮住底层系列分层；
+        // 按比例缩细点径并适度降低不透明度，保留清晰三维簇群与异常离散尾。
+        if (typeof s.symbolSize === "number" && Number.isFinite(s.symbolSize)) {
+          s.symbolSize = Math.max(1.8, Math.min(2.6, Number((s.symbolSize * 0.45).toFixed(2))));
+        } else if (s.symbolSize === undefined) {
+          s.symbolSize = 2.2;
+        }
+        const itemStyle = asRecord(s.itemStyle);
+        if (itemStyle && typeof itemStyle.opacity === "number" && itemStyle.opacity > 0.72) {
+          s.itemStyle = { ...itemStyle, opacity: 0.72 };
+        }
+      } else if (type === "treemap") {
         s.top = 4;
         s.bottom = 4;
         s.left = 4;
@@ -748,7 +766,12 @@ function simplifyForThumb(
   if (density) {
     output.grid = densityGrids(output.grid);
   } else if (has2dGrid) {
-    output.grid = { left: 4, right: 10, top: gridTop, bottom: 6, containLabel: true };
+    // 横向柱状图（xAxis=value 且 yAxis=category）最右侧大数值刻度（如 100,000）会贴边溢出，
+    // 略微放宽右侧边距避免末位数字被裁切。
+    const firstX = Array.isArray(output.xAxis) ? asRecord(output.xAxis[0]) : asRecord(output.xAxis);
+    const firstY = Array.isArray(output.yAxis) ? asRecord(output.yAxis[0]) : asRecord(output.yAxis);
+    const isHorizontalValueX = firstX?.type === "value" && firstY?.type === "category";
+    output.grid = { left: 4, right: isHorizontalValueX ? 18 : 10, top: gridTop, bottom: 6, containLabel: true };
   }
   // 柱状图数值标签：预格式化静态文本（在 markPoint 数值提取之后，
   // 不能把数据项提前转成对象）
