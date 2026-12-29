@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from data_agent.chart_palette import DIVERGING_CORR_LIGHT, SEQUENTIAL_STEEL_LIGHT
 from data_agent.echarts_constants import (
     _ECHARTS_BASE_AXIS,
     _ECHARTS_BASE_GRID,
@@ -546,19 +547,11 @@ def _heatmap_option(
             "bottom": 16,
             "precision": 2,
             "textStyle": {"color": _ECHARTS_TEXT_SECONDARY},
-            # 相关性：ColorBrewer RdBu 反转 7 段（蓝=负、红=正），多色标让中段不发灰
+            # 相关性：统一发散色阶（静谧钢蓝=负、微灰=0、克制绯红=正）；普通热力图用单色钢蓝阶
             "inRange": {
-                "color": [
-                    "#2166AC",
-                    "#67A9CF",
-                    "#D1E5F0",
-                    "#F7F7F7",
-                    "#FDDBC7",
-                    "#EF8A62",
-                    "#B2182B",
-                ]
+                "color": list(DIVERGING_CORR_LIGHT)
                 if is_correlation
-                else ["#EDF3F9", "#8FB3D1", "#2C5F8D"]
+                else list(SEQUENTIAL_STEEL_LIGHT)
             },
         },
         "series": [

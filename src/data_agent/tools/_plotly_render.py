@@ -11,6 +11,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from data_agent.chart_palette import (
+    CHART_COLORS_LIGHT,
+    SURFACE_3D_LIGHT,
+)
 from data_agent.density import build_density_view, should_use_density
 
 from ._charts.constants import _AGGREGATION_LABELS  # noqa: F401  (重新导出)
@@ -65,15 +69,9 @@ def scatter_symbol_style(rows: int) -> tuple[float, float, float]:
     return 3.2, 0.45, 0.0  # pragma: no cover
 
 
-#: 3D 连续着色默认色标（建筑石墨 → 钢蓝 → 冰银，呼应 tokens.css 极简精密质感，
+#: 3D 连续着色默认色标（源自 chart_palette.SURFACE_3D_LIGHT，建筑钢蓝 → 柔雾松青，
 #: 替代 Plotly 默认的荧光 Plasma/Viridis）。
-_CONTINUOUS_SCALE_3D: tuple[tuple[float, str], ...] = (
-    (0.0, "#18181B"),
-    (0.25, "#1E3A5F"),
-    (0.55, "#2D5A88"),
-    (0.80, "#638FB8"),
-    (1.0, "#A9C5DF"),
-)
+_CONTINUOUS_SCALE_3D: tuple[tuple[float, str], ...] = SURFACE_3D_LIGHT
 
 
 def _refine_scatter_3d(fig: Any, *, rows: int) -> None:
@@ -323,21 +321,9 @@ def _density_view_for(
     return view, scale_details
 
 
-#: 图表分类色板：Tableau 10 官方默认色板（数据可视化业界标准，明度
-#: 层级统一、色相分布均匀，白底/暗底均协调）。双引擎（Plotly /
-#: ECharts）共享，保证视觉一致。
-_CHART_COLORS = [
-    "#4E79A7",  # 蓝
-    "#F28E2B",  # 橙
-    "#E15759",  # 红
-    "#76B7B2",  # 青绿
-    "#59A14F",  # 绿
-    "#EDC948",  # 黄
-    "#B07AA1",  # 紫
-    "#FF9DA7",  # 粉
-    "#9C755F",  # 棕
-    "#BAB0AC",  # 灰
-]
+#: 图表分类色板（OKLCH 感知明度校准，与前端 tokens.css 纯黑白灰工作台完全协调，
+#: 双引擎 Plotly / ECharts 共享同一列表实例，保证亮暗双主题视觉一致）。
+_CHART_COLORS: list[str] = list(CHART_COLORS_LIGHT)
 
 
 #: Plotly 暗色模式自适应脚本：注入图表 HTML，监听主题变化动态切换背景和文字颜色。

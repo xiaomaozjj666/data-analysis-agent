@@ -184,7 +184,50 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${toHex(hue2rgb(p, q, h + 1 / 3))}${toHex(hue2rgb(p, q, h))}${toHex(hue2rgb(p, q, h - 1 / 3))}`;
 }
 
-const DEFAULT_HEATMAP_PALETTE = ["#EDF3F9", "#8FB3D1", "#2C5F8D"];
+const DEFAULT_HEATMAP_PALETTE = ["#F1F5F9", "#8FB0CE", "#224B70"];
+
+// 全局统一色板暗色双射映射（与后端 chart_palette.py 一致），保证暗色缩略图与全屏预览明度一致。
+const UNIFIED_EC_LIGHT_TO_DARK: Record<string, string> = {
+  "#2b5b84": "#6ca4d6",
+  "#2a8c82": "#5ac2b7",
+  "#d16d52": "#e58e75",
+  "#6b7a8c": "#9aa8ba",
+  "#c89b3c": "#e2bc6b",
+  "#9e5a78": "#ca8aa6",
+  "#6e9060": "#98ba8a",
+  "#4a8ba8": "#7cc0dc",
+  "#8c7a6b": "#b5a495",
+  "#94a3b3": "#b9c6d4",
+  "#c84b52": "#e3747a",
+};
+
+function mapUnifiedColorForDark(node: unknown): unknown {
+  if (typeof node === "string") {
+    return UNIFIED_EC_LIGHT_TO_DARK[node.trim().toLowerCase()] ?? node;
+  }
+  if (Array.isArray(node)) {
+    return node.map(mapUnifiedColorForDark);
+  }
+  if (node && typeof node === "object") {
+    const rec = node as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...rec };
+    if ("color" in out) out.color = mapUnifiedColorForDark(out.color);
+    if ("itemStyle" in out && out.itemStyle && typeof out.itemStyle === "object") {
+      out.itemStyle = mapUnifiedColorForDark(out.itemStyle);
+    }
+    if ("lineStyle" in out && out.lineStyle && typeof out.lineStyle === "object") {
+      out.lineStyle = mapUnifiedColorForDark(out.lineStyle);
+    }
+    if ("areaStyle" in out && out.areaStyle && typeof out.areaStyle === "object") {
+      out.areaStyle = mapUnifiedColorForDark(out.areaStyle);
+    }
+    if ("children" in out && Array.isArray(out.children)) {
+      out.children = out.children.map(mapUnifiedColorForDark);
+    }
+    return out;
+  }
+  return node;
+}
 
 function hasSeriesType(option: Record<string, unknown>, type: string): boolean {
   const series = option.series;
@@ -708,8 +751,30 @@ function simplifyForThumb(
     }
   }
 
-  // 全局文字统一主题色，画布上才可读
+  // 全局文字统一主题色，画布上才可读；暗色模式同步将全局统一色板提亮至高可读暗色映射
   if (!output.textStyle) output.textStyle = { color: textColor };
+  if (isDark && !density && !hasSeriesType(output, "heatmap")) {
+    if (Array.isArray(output.color)) {
+      output.color = output.color.map((c) =>
+        typeof c === "string" ? (UNIFIED_EC_LIGHT_TO_DARK[c.trim().toLowerCase()] ?? c) : c,
+      );
+    }
+    if (Array.isArray(output.series)) {
+      output.series = output.series.map((entry) => {
+        const rec = asRecord(entry);
+        if (!rec) return entry;
+        const copy = mapUnifiedColorForDark(rec) as Record<string, unknown>;
+        if (Array.isArray(rec.data)) {
+          copy.data = rec.data.map((item) =>
+            item && typeof item === "object" && !Array.isArray(item)
+              ? mapUnifiedColorForDark(item)
+              : item,
+          );
+        }
+        return copy;
+      });
+    }
+  }
 
   // 峰谷大头针（42px）在 131px 高卡片里过大且顶部被裁：缩小并预先把
   // formatter 换成格式化好的静态文本（函数字符串剥离后默认会显示

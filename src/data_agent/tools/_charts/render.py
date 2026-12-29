@@ -17,9 +17,16 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+
+from data_agent.chart_palette import (
+    DIVERGING_CORR_LIGHT,
+    SEMANTIC_NEGATIVE_LIGHT,
+    SEQUENTIAL_STEEL_LIGHT,
+)
 
 from .._helpers import _human_column_label, _scatter_structure
 from .._limits import _SCATTER_MATRIX_MAX_DIMENSIONS
@@ -259,13 +266,16 @@ def _heatmap_figure(spec: Any, common: dict[str, Any]) -> go.Figure:
     if not spec.x or not spec.y or not spec.values:
         raise ValueError("heatmap 需要 x、y、values。")
     pivot = spec.df.pivot_table(index=spec.y, columns=spec.x, values=spec.values, aggfunc="mean")
-    # 与原实现一致：heatmap 使用未 escape 的原始 title（px.imshow 的标题）。
+    finite_vals = pivot.to_numpy(dtype=float)
+    finite_vals = finite_vals[np.isfinite(finite_vals)]
+    has_sign_split = bool(finite_vals.size and finite_vals.min() < 0 < finite_vals.max())
+    scale = list(DIVERGING_CORR_LIGHT) if has_sign_split else list(SEQUENTIAL_STEEL_LIGHT)
     return px.imshow(
         pivot,
         text_auto=True,
         aspect="auto",
         title=spec.title,
-        color_continuous_scale="RdBu_r",
+        color_continuous_scale=scale,
     )
 
 
@@ -277,7 +287,7 @@ def _correlation_heatmap_figure(spec: Any, common: dict[str, Any]) -> go.Figure:
         text_auto=".2f",
         aspect="auto",
         title=spec.title or "Correlation heatmap",
-        color_continuous_scale="RdBu_r",
+        color_continuous_scale=list(DIVERGING_CORR_LIGHT),
         zmin=-1,
         zmax=1,
     )
@@ -488,7 +498,7 @@ def _add_scatter_structure(fig: go.Figure, spec: Any) -> None:
                 y=[trend[1], trend[3]],
                 mode="lines",
                 name=trend_name,
-                line={"color": "#E15759", "width": 2.5},
+                line={"color": SEMANTIC_NEGATIVE_LIGHT, "width": 2.5},
                 hoverinfo="skip",
             )
         )

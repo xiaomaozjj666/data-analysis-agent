@@ -5,10 +5,20 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from typing import Any
 
+from data_agent.chart_palette import (
+    CHART_COLORS_DARK,
+    CHART_COLORS_LIGHT,
+    DIVERGING_CORR_DARK,
+    SEMANTIC_NEGATIVE_DARK,
+    SEMANTIC_NEGATIVE_LIGHT,
+    SEQUENTIAL_STEEL_DARK,
+    hex_to_rgba_prefix,
+)
 from data_agent.tools._plotly_render import _CHART_COLORS
 
 _ECHARTS_PALETTE = _CHART_COLORS
@@ -169,7 +179,7 @@ _DENSITY_DETAIL_POINTS = 6_000
 _DENSITY_TREND_MIN_R = 0.25
 
 #: 密度图的强调色（峰值框 / 趋势线 / 最外围记录，与 Plotly 分支同色）。
-_DENSITY_ACCENT = "#E15759"
+_DENSITY_ACCENT = SEMANTIC_NEGATIVE_LIGHT
 
 #: 单面板布局（jointplot：主密度面板 + 顶部 x 分布 + 右侧 y 分布），百分比定位。
 #: 百分比跟着容器缩放，缩略图（209×131）与预览模态（1400×850）用同一套几何。
@@ -237,17 +247,12 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     btn.setAttribute('aria-label', isDark ? '切换到亮色' : '切换到暗色');
   }
 
-  // 系列色板双向映射：亮色学术色板为白底设计，在 #141417 暗底上明度不足发闷；
-  // 切暗色时逐色提亮（保持色相），映射为双射，切回亮色可精确还原。
-  // LP/DP 顺序与 Python _ECHARTS_PALETTE 一致；LR/DR 是 _hex_to_rgba 输出的前缀形态。
-  var LP = ['#2c5f8d', '#d97745', '#4f9d7c', '#c75d63', '#7a6fb0',
-            '#d2a63c', '#4b8fa8', '#8a9a5b', '#b07b9e', '#5e7a8c'];
-  var DP = ['#6fa8d6', '#e89a6e', '#6fbf9c', '#e08a8f', '#a79ed6',
-            '#e0bc6a', '#74b4cc', '#adbf7e', '#cfa0c0', '#8ca6b8'];
-  var LR = ['rgba(44,95,141,', 'rgba(217,119,69,', 'rgba(79,157,124,', 'rgba(199,93,99,', 'rgba(122,111,176,',
-            'rgba(210,166,60,', 'rgba(75,143,168,', 'rgba(138,154,91,', 'rgba(176,123,158,', 'rgba(94,122,140,'];
-  var DR = ['rgba(111,168,214,', 'rgba(232,154,110,', 'rgba(111,191,156,', 'rgba(224,138,143,', 'rgba(167,158,214,',
-            'rgba(224,188,106,', 'rgba(116,180,204,', 'rgba(173,191,126,', 'rgba(207,160,192,', 'rgba(140,166,184,'];
+  // 系列色板双向映射：与 Python chart_palette.py（CHART_COLORS_LIGHT ↔ CHART_COLORS_DARK
+  // 及语义风险色）严格 1:1 双射生成，切暗色时同色相提亮、切回亮色精确还原。
+  var LP = __LP_JSON__;
+  var DP = __DP_JSON__;
+  var LR = __LR_JSON__;
+  var DR = __DR_JSON__;
 
   function colorTable(toDark) {
     var t = {}, i;
@@ -403,8 +408,8 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
             if (d.type !== 'slider') return {};
             return { backgroundColor: isDark ? '#242528' : '#eceef1',
                      moveHandleStyle: { color: isDark ? '#3a3b40' : '#D2DBEE' },
-                     fillerColor: isDark ? 'rgba(111,168,214,0.15)' : 'rgba(44,95,141,0.12)',
-                     handleStyle: { color: isDark ? '#6fa8d6' : '#2C5F8D' },
+                     fillerColor: isDark ? 'rgba(108,164,214,0.16)' : 'rgba(43,91,132,0.12)',
+                     handleStyle: { color: isDark ? '#6ca4d6' : '#2b5b84' },
                      textStyle: { color: labelColor } };
           });
         }
@@ -429,8 +434,8 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
               var diverging = light.length >= 5;
               upd.inRange = { color: isDark
                 ? (diverging
-                    ? ['#6FA3DC', '#4C79A9', '#3c4654', '#2a2b2f', '#52383e', '#A0525E', '#E0787F']
-                    : ['#1e2b33', '#2e7d78', '#52c4b4'])
+                    ? __DIV_DARK_JSON__
+                    : __SEQ_DARK_JSON__)
                 : light };
             }
             if (densityBands) {
@@ -619,6 +624,17 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
   });
 })();
 </script>"""
+
+_DARK_SWAP_LIGHT = [c.lower() for c in (*CHART_COLORS_LIGHT, SEMANTIC_NEGATIVE_LIGHT)]
+_DARK_SWAP_DARK = [c.lower() for c in (*CHART_COLORS_DARK, SEMANTIC_NEGATIVE_DARK)]
+_ECHARTS_DARK_MODE_SCRIPT = (
+    _ECHARTS_DARK_MODE_SCRIPT.replace("__LP_JSON__", json.dumps(_DARK_SWAP_LIGHT))
+    .replace("__DP_JSON__", json.dumps(_DARK_SWAP_DARK))
+    .replace("__LR_JSON__", json.dumps([hex_to_rgba_prefix(c) for c in _DARK_SWAP_LIGHT]))
+    .replace("__DR_JSON__", json.dumps([hex_to_rgba_prefix(c) for c in _DARK_SWAP_DARK]))
+    .replace("__DIV_DARK_JSON__", json.dumps(list(DIVERGING_CORR_DARK)))
+    .replace("__SEQ_DARK_JSON__", json.dumps(list(SEQUENTIAL_STEEL_DARK)))
+)
 
 _ECHARTS_HTML_TEMPLATE = """<!doctype html>
 <html lang="zh-CN">

@@ -1613,7 +1613,7 @@ def test_echarts_density_peak_marker_only_with_real_clusters():
     assert len(marked) == 1
     cell = marked[0]
     assert cell["label"]["show"] is True and "最密" in cell["label"]["formatter"]
-    assert cell["itemStyle"]["borderColor"] == "#E15759"
+    assert cell["itemStyle"]["borderColor"] == "#C84B52"
     # 标签自带白底深红字（与 Plotly 注记同款）：两种主题下都可读，因此显式给色
     assert cell["label"]["color"] == "#B23A3C"
     assert cell["label"]["backgroundColor"].startswith("rgba(255,255,255")

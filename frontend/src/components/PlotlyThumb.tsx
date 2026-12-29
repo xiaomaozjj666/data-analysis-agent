@@ -174,7 +174,24 @@ function isAchromaticUltraDarkHex(color: string): boolean {
   return chroma < 0.12 && unitRgbToLuminance(r, g, b) < 0.05;
 }
 
+// 全局统一色板（与后端 chart_palette.py 严格双射）：暗色画布 #141417 上保持同色相与感知明度。
+const UNIFIED_LIGHT_TO_DARK: Record<string, string> = {
+  "#2b5b84": "#6ca4d6",
+  "#2a8c82": "#5ac2b7",
+  "#d16d52": "#e58e75",
+  "#6b7a8c": "#9aa8ba",
+  "#c89b3c": "#e2bc6b",
+  "#9e5a78": "#ca8aa6",
+  "#6e9060": "#98ba8a",
+  "#4a8ba8": "#7cc0dc",
+  "#8c7a6b": "#b5a495",
+  "#94a3b3": "#b9c6d4",
+  "#c84b52": "#e3747a",
+};
+
 function liftDarkHex(color: string): string {
+  const mapped = UNIFIED_LIGHT_TO_DARK[color.trim().toLowerCase()];
+  if (mapped) return mapped;
   const rgb = parseHexUnitRgb(color);
   if (!rgb) return color;
   const [r, g, b] = rgb;

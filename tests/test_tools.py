@@ -1894,18 +1894,22 @@ def test_collect_trace_values_non_numeric_values():
 
 
 class TestChartPalette:
-    """图表分类色板：Tableau 10 官方色板，双引擎共享同一实例。"""
+    """图表分类色板：全局统一 OKLCH 校准色板（chart_palette.py），双引擎共享同一实例。"""
 
-    def test_palette_is_tableau10_without_duplicates(self):
+    def test_palette_is_unified_editorial_without_duplicates(self):
+        from data_agent.chart_palette import CHART_COLORS_DARK, CHART_COLORS_LIGHT
         from data_agent.tools.builder import _CHART_COLORS
 
         assert len(_CHART_COLORS) == 10
         assert len(set(_CHART_COLORS)) == 10, "色板不得包含重复色"
-        # Tableau 10 前两色（蓝/橙）锚定，防止误改
-        assert _CHART_COLORS[0] == "#4E79A7"
-        assert _CHART_COLORS[1] == "#F28E2B"
+        assert tuple(_CHART_COLORS) == CHART_COLORS_LIGHT
+        assert len(CHART_COLORS_DARK) == 10
+        assert len(set(CHART_COLORS_DARK)) == 10
+        # 主轴前两色（静谧钢蓝 / 雅致松青）锚定，防止误改
+        assert _CHART_COLORS[0] == "#2B5B84"
+        assert _CHART_COLORS[1] == "#2A8C82"
         # 全部为合法的 6 位十六进制
-        for color in _CHART_COLORS:
+        for color in (*_CHART_COLORS, *CHART_COLORS_DARK):
             assert len(color) == 7 and color.startswith("#")
 
     def test_palette_shared_with_echarts_engine(self):
@@ -1916,7 +1920,7 @@ class TestChartPalette:
         assert _ECHARTS_PALETTE is _CHART_COLORS
 
     def test_generated_chart_html_embeds_new_palette(self, tmp_path):
-        """create_visualization 生成的 HTML 应携带 Tableau 10 colorway。"""
+        """create_visualization 生成的 HTML 应携带统一色板 colorway。"""
         from data_agent.tools import build_tools
         from data_agent.workspace import DataWorkspace
 
@@ -1933,7 +1937,7 @@ class TestChartPalette:
         vis = next(t for t in tools if t.name == "create_visualization")
         vis.invoke({"chart_type": "bar", "x": "category", "y": "sales", "aggregation": "sum"})
         html = (workspace.artifacts_dir / "柱状图_1.html").read_text(encoding="utf-8")
-        assert "#4E79A7" in html
+        assert "#2B5B84" in html
         assert '"colorway"' in html
 
 

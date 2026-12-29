@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from data_agent.chart_palette import SEMANTIC_NEGATIVE_LIGHT
 from data_agent.echarts_constants import (
     _ECHARTS_BASE_GRID,
     _ECHARTS_BASE_LEGEND,
@@ -58,11 +59,11 @@ def _append_structure_annotations(
             [
                 {
                     "coord": [x0, y0],
-                    "lineStyle": {"color": "#E15759", "width": 2.5},
+                    "lineStyle": {"color": SEMANTIC_NEGATIVE_LIGHT, "width": 2.5},
                     "label": {
                         "formatter": trend_label,
                         "position": "insideEndTop",
-                        "color": "#E15759",
+                        "color": SEMANTIC_NEGATIVE_LIGHT,
                         "fontSize": 11,
                         "fontWeight": 600,
                     },

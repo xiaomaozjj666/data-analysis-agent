@@ -39,6 +39,11 @@ from typing import Any
 
 import numpy as np
 
+from data_agent.chart_palette import (
+    DENSITY_BAND_COLORS_DARK,
+    DENSITY_BAND_COLORS_LIGHT,
+)
+
 #: 触发密度视图的行数阈值。绘图区约 1080×560 px，3.5px 标记的覆盖面积
 #: 约 38 px²，即"每像素一个点"的饱和点约 600k/38 ≈ 1.6 万行；取 2 万行
 #: 作为切换点：低于此值原始点仍能看出结构（WebGL 渲染，Plotly 官方称
@@ -83,27 +88,8 @@ _BAND_EDGE_STEPS: tuple[int, ...] = (
 #: 档位默认数量上限（含最高一档"≥X"）。
 DEFAULT_MAX_BANDS = 7
 
-#: 密度色板：由浅到深（浅色主题）/ 由暗到亮（暗色主题），每档一个颜色。
-#: 单一色相渐进、亮度单调变化——保证"深浅"只表达记录数一个维度，
-#: 不会被读成数值大小或类别（matplotlib 关于感知均匀色板的建议）。
-DENSITY_BAND_COLORS_LIGHT: tuple[str, ...] = (
-    "#DCE8F2",
-    "#BDD5E8",
-    "#9BBEDC",
-    "#78A5CE",
-    "#4E79A7",
-    "#35618A",
-    "#1E4468",
-)
-DENSITY_BAND_COLORS_DARK: tuple[str, ...] = (
-    "#2C3B4D",
-    "#34536D",
-    "#3D6E8E",
-    "#488CAE",
-    "#5AABC1",
-    "#7FC9C2",
-    "#B9E0AE",
-)
+# DENSITY_BAND_COLORS_LIGHT / DENSITY_BAND_COLORS_DARK 统一源自 chart_palette.py，
+# 保证大数据密度图与全站主色静谧钢蓝明度阶梯完全一致。
 
 
 def should_use_density(row_count: int) -> bool:

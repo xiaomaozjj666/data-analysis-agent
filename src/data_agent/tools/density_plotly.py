@@ -32,6 +32,8 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from data_agent.chart_palette import SEMANTIC_NEGATIVE_LIGHT
+
 from ..density import (
     DensityView,
     band_indexes,
@@ -336,7 +338,7 @@ def _add_anchors(
                     y0=trend[1],
                     x1=trend[2],
                     y1=trend[3],
-                    line={"color": "#E15759", "width": 2},
+                    line={"color": SEMANTIC_NEGATIVE_LIGHT, "width": 2},
                     row=row,
                     col=col,
                 )
@@ -350,7 +352,7 @@ def _add_anchors(
             x1=peak["x1"],
             y0=peak["y0"],
             y1=peak["y1"],
-            line={"color": "#E15759", "width": 1.6},
+            line={"color": SEMANTIC_NEGATIVE_LIGHT, "width": 1.6},
             fillcolor="rgba(0,0,0,0)",
             row=row,
             col=col,
@@ -367,7 +369,7 @@ def _add_anchors(
             ay=-30,
             font={"size": 10, "color": "#B23A3C"},
             bgcolor="rgba(255,255,255,0.82)",
-            bordercolor="#E15759",
+            bordercolor=SEMANTIC_NEGATIVE_LIGHT,
             borderwidth=1,
             borderpad=2,
             row=row,
@@ -470,7 +472,7 @@ def _add_structure(fig: go.Figure, structure: dict[str, Any] | None, *, row: int
                 y=[trend[1], trend[3]],
                 mode="lines",
                 name=name,
-                line={"color": "#E15759", "width": 2.5},
+                line={"color": SEMANTIC_NEGATIVE_LIGHT, "width": 2.5},
                 hoverinfo="skip",
             ),
             row=row,
