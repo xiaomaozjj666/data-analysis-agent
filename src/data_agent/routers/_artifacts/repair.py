@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+from data_agent.tools._plotly_render import _PLOTLY_GL_REFRESH_SCRIPT
 
 # 历史产物可能以非 UTF-8（如 Windows 默认 GBK / GB18030）写出，直接
 # read_text(encoding="utf-8") 会抛 UnicodeDecodeError 或在早前版本里产生
@@ -78,3 +81,31 @@ def _repair_legacy_plotly_theme_keys(html_text: str) -> str:
         if old in html_text:
             html_text = html_text.replace(old, new)
     return html_text
+
+
+#: 历史产物里旧版 /*gl-refresh-fix*/ 脚本块（不含 v2 标记，误用 /gl$|3d$/i
+#: 命中 scatter3d 并在每次 3D 拖拽时触发 restyle/react 导致严重卡顿）。
+_GL_REFRESH_FIX_V2_MARKER = "/*gl-refresh-fix-v2*/"
+_LEGACY_GL_REFRESH_SCRIPT_PATTERN = re.compile(
+    r"<script>\s*/\*gl-refresh-fix\*/[\s\S]*?</script>",
+    flags=re.IGNORECASE,
+)
+
+
+def _repair_legacy_gl_refresh_script(html_text: str) -> str:
+    """将历史 Plotly HTML 中旧版 /*gl-refresh-fix*/ 脚本块升级为 v2。
+
+    旧版脚本的 ``hasGl()`` 正则 ``/gl$|3d$/i`` 误命中 ``scatter3d``，在页面
+    加载与每次 3D 拖拽时调用 ``Plotly.restyle`` 篡改点样式、暗色下还会触发
+    ``Plotly.react`` 整场重建；且缺少 3D 拖拽 ``readPixels`` 停顿抑制优化。
+    升级为 v2 后幂等返回；不含旧标记的文档原样返回。
+    """
+    if "/*gl-refresh-fix*/" not in html_text or _GL_REFRESH_FIX_V2_MARKER in html_text:
+        return html_text
+    if not _LEGACY_GL_REFRESH_SCRIPT_PATTERN.search(html_text):
+        return html_text
+    return _LEGACY_GL_REFRESH_SCRIPT_PATTERN.sub(
+        lambda _match: _PLOTLY_GL_REFRESH_SCRIPT,
+        html_text,
+        count=1,
+    )

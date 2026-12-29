@@ -54,6 +54,7 @@ from ._artifacts import (  # noqa: F401
     _put_prepared_preview,
     _read_bundle_cached,
     _read_utf8_robust,
+    _repair_legacy_gl_refresh_script,
     _repair_legacy_plotly_theme_keys,
     _repair_unterminated_plotly_script,
 )
@@ -204,8 +205,10 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
     # 2) 暗色脚本 relayout 键带 'layout.' 前缀被 Plotly v3 静默忽略；
     # 3) 图例默认右侧竖排，窄容器下溢出 SVG 被裁（历史图注入锚定修正）。
     # 另注入 modebar 按钮提示中文本地化（plotly 自带 locale 不含 zh-CN）。
-    html_text = _repair_legacy_plotly_theme_keys(
-        _repair_unterminated_plotly_script(_read_utf8_robust(path))
+    html_text = _repair_legacy_gl_refresh_script(
+        _repair_legacy_plotly_theme_keys(
+            _repair_unterminated_plotly_script(_read_utf8_robust(path))
+        )
     )
     html_text = _inject_legend_anchor_fix(html_text)
     html_text = _inject_modebar_i18n(html_text)

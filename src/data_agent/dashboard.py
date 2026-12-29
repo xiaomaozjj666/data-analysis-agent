@@ -29,6 +29,7 @@ from data_agent.echarts_engine import (
     _JsFunction,
     _serialize_option,
 )
+from data_agent.tools._plotly_render import _PLOTLY_GL_REFRESH_SCRIPT
 from data_agent.workspace import (
     ECHARTS_CDN_URL,
     ECHARTS_GL_CDN_URL,
@@ -307,20 +308,20 @@ def _is_wide_chart(chart: dict[str, Any]) -> bool:
 # html[data-theme] 显式优先，未指定时跟随系统偏好（与图表脚本 getIsDark 同序）。
 _DASH_CSS = """
   :root{
-    --bg:#f6f7f9; --card:#ffffff; --ink:#1a1d29; --ink2:#6b7280;
-    --line:#e4e6ea; --accent:#2c5f8d; --warn:#c75d63; --good:#4f9d7c; --amber:#b8860b;
-    --shadow:0 2px 12px rgba(26,29,41,.06);
+    --bg:#fafafa; --card:#ffffff; --ink:#09090b; --ink2:#606069;
+    --line:#e4e4e7; --accent:#18181b; --warn:#b91c1c; --good:#166534; --amber:#854d0e;
+    --shadow:0 2px 12px rgba(9,9,11,.05);
   }
   html[data-theme='dark']{
-    --bg:#131417; --card:#1a1b1e; --ink:#e8eaed; --ink2:#9aa0a6;
-    --line:#2e2f33; --accent:#6fa8d6; --warn:#e08a8f; --good:#6fbf9c; --amber:#e0bc6a;
-    --shadow:0 2px 12px rgba(0,0,0,.35);
+    --bg:#09090b; --card:#141417; --ink:#f7f7f8; --ink2:#90909b;
+    --line:#27272c; --accent:#e4e4e7; --warn:#f87171; --good:#34d399; --amber:#fbbf24;
+    --shadow:0 2px 12px rgba(0,0,0,.45);
   }
   @media (prefers-color-scheme: dark){
     html:not([data-theme='light']){
-      --bg:#131417; --card:#1a1b1e; --ink:#e8eaed; --ink2:#9aa0a6;
-      --line:#2e2f33; --accent:#6fa8d6; --warn:#e08a8f; --good:#6fbf9c; --amber:#e0bc6a;
-      --shadow:0 2px 12px rgba(0,0,0,.35);
+      --bg:#09090b; --card:#141417; --ink:#f7f7f8; --ink2:#90909b;
+      --line:#27272c; --accent:#e4e4e7; --warn:#f87171; --good:#34d399; --amber:#fbbf24;
+      --shadow:0 2px 12px rgba(0,0,0,.45);
     }
   }
   *{box-sizing:border-box}
@@ -387,17 +388,30 @@ _DASH_PLOTLY_SCRIPT = """<script>
   function apply() {
     if (!window.Plotly || !window.__plotlyDivs || !window.__plotlyDivs.length) return;
     var d = isDark();
-    var up = {
-      'paper_bgcolor': d ? '#1a1b1e' : '#ffffff',
-      'plot_bgcolor': d ? '#1a1b1e' : '#ffffff',
-      'font.color': d ? '#e8eaed' : '#1a1d29',
-      'xaxis.gridcolor': d ? '#2e2f33' : '#eef0f3',
-      'yaxis.gridcolor': d ? '#2e2f33' : '#eef0f3',
-      'xaxis.zerolinecolor': d ? '#3a3b40' : '#e4e6ea',
-      'yaxis.zerolinecolor': d ? '#3a3b40' : '#e4e6ea'
+    var desired = d ? 'dark' : 'light';
+    var baseUp = {
+      'paper_bgcolor': d ? '#141417' : '#ffffff',
+      'plot_bgcolor': d ? '#141417' : '#ffffff',
+      'font.color': d ? '#e4e4e7' : '#18181b',
+      'xaxis.gridcolor': d ? '#27272c' : '#eceef1',
+      'yaxis.gridcolor': d ? '#27272c' : '#eceef1',
+      'xaxis.zerolinecolor': d ? '#3f3f46' : '#d4d4d8',
+      'yaxis.zerolinecolor': d ? '#3f3f46' : '#d4d4d8'
     };
     for (var i = 0; i < window.__plotlyDivs.length; i++) {
-      try { Plotly.relayout(window.__plotlyDivs[i], up); } catch (_) {}
+      var gd = window.__plotlyDivs[i];
+      if (!gd || gd.__appliedTheme === desired) continue;
+      gd.__appliedTheme = desired;
+      var up = Object.assign({}, baseUp);
+      if (gd.layout && gd.layout.scene) {
+        up['scene.bgcolor'] = d ? '#141417' : '#ffffff';
+        ['xaxis', 'yaxis', 'zaxis'].forEach(function(axis) {
+          up['scene.' + axis + '.backgroundcolor'] = d ? '#18181c' : '#f4f4f5';
+          up['scene.' + axis + '.gridcolor'] = d ? 'rgba(228,228,231,0.14)' : 'rgba(24,24,27,0.14)';
+          up['scene.' + axis + '.zerolinecolor'] = d ? 'rgba(228,228,231,0.24)' : 'rgba(24,24,27,0.24)';
+        });
+      }
+      try { Plotly.relayout(gd, up); } catch (_) {}
     }
   }
   setTimeout(apply, 120);
@@ -500,6 +514,15 @@ def build_dashboard_html(workspace: DataWorkspace) -> str:
             option = chart["option"]
             if any(s.get("type") == "scatter3D" for s in option.get("series", [])):
                 has_gl = True
+                grid3d = option.get("grid3D")
+                if isinstance(grid3d, dict):
+                    vc = grid3d.setdefault("viewControl", {})
+                    if isinstance(vc, dict):
+                        vc.setdefault("rotateMouseButton", "left")
+                        vc.setdefault("rotateSensitivity", 2.2)
+                        vc.setdefault("zoomSensitivity", 1.5)
+                        vc.setdefault("panSensitivity", 1.5)
+                        vc.setdefault("damping", 0.45)
             option_js = _serialize_option(_rehydrate_js(option))
             init_scripts.append(
                 "<script>(function(){"
@@ -526,7 +549,7 @@ def build_dashboard_html(workspace: DataWorkspace) -> str:
                 "l.legend.y=-0.15;l.legend.yanchor='top';"
                 "l.margin=l.margin||{};l.margin.b=120;"
                 f"Plotly.newPlot('{el_id}',fig.data||[],l,"
-                "{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d']});"
+                "{responsive:true,displaylogo:false,scrollZoom:true,modeBarButtonsToRemove:['lasso2d','select2d']});"
                 f"window.__plotlyDivs.push(document.getElementById('{el_id}'));"
                 "})();</script>"
             )
@@ -595,11 +618,11 @@ def build_dashboard_html(workspace: DataWorkspace) -> str:
   </footer>
 </div>
 <script>window.__echartsInstances=[];window.__plotlyDivs=[];
-window.__pageBgLight='#f6f7f9';window.__pageBgDark='#131417';</script>
+window.__pageBgLight='#fafafa';window.__pageBgDark='#09090b';</script>
 {"".join(init_scripts)}
 <script>if(window.__echartsInstances.length)window.__echartsInstance=window.__echartsInstances[0];</script>
 {_ECHARTS_DARK_MODE_SCRIPT}
-{_DASH_PLOTLY_SCRIPT if has_plotly else ""}
+{(_DASH_PLOTLY_SCRIPT + _PLOTLY_GL_REFRESH_SCRIPT) if has_plotly else ""}
 </body>
 </html>
 """

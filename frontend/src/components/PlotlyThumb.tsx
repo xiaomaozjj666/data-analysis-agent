@@ -47,20 +47,20 @@ interface PlotlyThemeColors {
 export function plotlyThemeColors(isDark: boolean): PlotlyThemeColors {
   return isDark
     ? {
-        paper: "#1c2433",
-        font: "#c9cfd9",
-        grid: "#39435c",
-        zeroLine: "#4a4b50",
-        hoverBg: "#10151f",
-        hoverFont: "#f3f5f9",
+        paper: "#141417",
+        font: "#d4d4d8",
+        grid: "#27272c",
+        zeroLine: "#3f3f46",
+        hoverBg: "#18181c",
+        hoverFont: "#f7f7f8",
       }
     : {
-        paper: "#fbfaf5",
-        font: "#102a2a",
-        grid: "#e5ece9",
-        zeroLine: "#c8d2cf",
-        hoverBg: "#102a2a",
-        hoverFont: "#ffffff",
+        paper: "#ffffff",
+        font: "#3f3f46",
+        grid: "#eceef1",
+        zeroLine: "#d4d4d8",
+        hoverBg: "#18181b",
+        hoverFont: "#fafafa",
       };
 }
 
@@ -110,25 +110,117 @@ function densityAxis(axis: Record<string, unknown>, fontColor: string): Record<s
   return copy;
 }
 
-// 暗色画布对比度修复：预分析等单色图使用 #18181b（近黑）作为主折线/柱条色，
-// 落在暗色 #1c2433 画布上对比度仅 1.08:1（肉眼呈空白）。将极暗色提亮为柔和银白
-// #e4e4e7（与暗色设计令牌 --series-1 一致），保留其它彩色系列不动。
-function isUltraDarkHex(color: string): boolean {
+// 暗色画布对比度修复：
+// 1. 仅对无彩度近黑（chroma < 0.12 且 lum < 0.05，如 #18181b 碳黑折线）提亮为银白 #e4e4e7；
+// 2. 对有彩度深色（如 #1E3A5F 机构深蓝，lum < 0.08）保留色相平滑提升 HSL 明度至 ~0.52，
+//    避免把深蓝错误漂白成刺眼白块；
+// 3. 对深→浅单调渐变数组（如漏斗图单色深蓝梯阶）整体平滑提亮暗端，保持单调递进零反序。
+function parseHexUnitRgb(color: string): [number, number, number] | null {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
-  if (!m) return false;
+  if (!m) return null;
   const raw = m[1];
   const hex = raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw;
-  const r = parseInt(hex.slice(0, 2), 16) / 255;
-  const g = parseInt(hex.slice(2, 4), 16) / 255;
-  const b = parseInt(hex.slice(4, 6), 16) / 255;
+  return [
+    parseInt(hex.slice(0, 2), 16) / 255,
+    parseInt(hex.slice(2, 4), 16) / 255,
+    parseInt(hex.slice(4, 6), 16) / 255,
+  ];
+}
+
+function unitRgbToLuminance(r: number, g: number, b: number): number {
   const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-  const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  return lum < 0.08;
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function unitRgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+  else if (max === g) h = ((b - r) / d + 2) / 6;
+  else h = ((r - g) / d + 4) / 6;
+  return [h, s, l];
+}
+
+function hslToHexColor(h: number, s: number, l: number): string {
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return `#${[v, v, v].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+  }
+  const hue2rgb = (p: number, q: number, t: number): number => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const toHex = (x: number) => Math.round(x * 255).toString(16).padStart(2, "0");
+  return `#${toHex(hue2rgb(p, q, h + 1 / 3))}${toHex(hue2rgb(p, q, h))}${toHex(hue2rgb(p, q, h - 1 / 3))}`;
+}
+
+function isAchromaticUltraDarkHex(color: string): boolean {
+  const rgb = parseHexUnitRgb(color);
+  if (!rgb) return false;
+  const [r, g, b] = rgb;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  return chroma < 0.12 && unitRgbToLuminance(r, g, b) < 0.05;
+}
+
+function liftDarkHex(color: string): string {
+  const rgb = parseHexUnitRgb(color);
+  if (!rgb) return color;
+  const [r, g, b] = rgb;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  const lum = unitRgbToLuminance(r, g, b);
+  if (chroma < 0.12 && lum < 0.05) return "#e4e4e7";
+  if (lum < 0.08) {
+    const [h, s] = unitRgbToHsl(r, g, b);
+    return hslToHexColor(h, Math.min(0.72, s), 0.52);
+  }
+  return color;
 }
 
 function liftDarkColor(value: unknown): unknown {
-  if (typeof value === "string") return isUltraDarkHex(value) ? "#e4e4e7" : value;
-  if (Array.isArray(value)) return value.map((item) => (typeof item === "string" && isUltraDarkHex(item) ? "#e4e4e7" : item));
+  if (typeof value === "string") return liftDarkHex(value);
+  if (Array.isArray(value)) {
+    if (value.length >= 3 && value.every((item) => typeof item === "string")) {
+      const parsed = (value as string[]).map((item) => {
+        const rgb = parseHexUnitRgb(item);
+        if (!rgb) return null;
+        const chroma = Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]);
+        return { rgb, chroma, hsl: unitRgbToHsl(rgb[0], rgb[1], rgb[2]) };
+      });
+      if (parsed.every((p) => p !== null)) {
+        const list = parsed as Array<{ rgb: [number, number, number]; chroma: number; hsl: [number, number, number] }>;
+        const firstL = list[0].hsl[2];
+        const lastL = list[list.length - 1].hsl[2];
+        const isMonotonicDarkToLight =
+          firstL < 0.30 &&
+          lastL >= 0.48 &&
+          lastL - firstL >= 0.20 &&
+          list.some((item) => item.chroma >= 0.12) &&
+          list.every((item, idx) => idx === 0 || item.hsl[2] >= list[idx - 1].hsl[2] - 0.05);
+        if (isMonotonicDarkToLight) {
+          const outMin = 0.38;
+          const outMax = Math.max(0.74, lastL);
+          const span = Math.max(0.01, lastL - firstL);
+          return list.map(({ hsl: [h, s, l] }) => {
+            const t = Math.max(0, Math.min(1, (l - firstL) / span));
+            return hslToHexColor(h, Math.min(0.72, s), outMin + t * (outMax - outMin));
+          });
+        }
+      }
+    }
+    return value.map((item) => (typeof item === "string" ? liftDarkHex(item) : item));
+  }
   return value;
 }
 
@@ -169,10 +261,10 @@ function adaptTracesForDark(data: unknown[]): unknown[] {
         typeof stops[0][1] === "string" &&
         typeof stops[1][1] === "string" &&
         stops[0][1].toLowerCase() === "#ffffff" &&
-        isUltraDarkHex(stops[1][1])
+        isAchromaticUltraDarkHex(stops[1][1])
       ) {
         copy.colorscale = [
-          [stops[0][0], "#1c2433"],
+          [stops[0][0], "#141417"],
           [stops[1][0], "#e4e4e7"],
         ];
       }
@@ -245,19 +337,22 @@ function simplifyNonDensityTraces(
         copy.opacity = 0.94;
       }
       if (record.type === "scatter3d") {
-        // Plotly WebGL gl-scatter3d 在小画布（尤其 Windows HiDPI）下会把常规 marker.size
-        // 放大成 ~14px 实心圆球，叠加在 surface 上时会把整个 3D 曲面盖成一团气泡。
-        // 缩略图内收小散点半径与透明度：有曲面衬底时退成轻盈采样点，独立 3D 散点图保留清晰点云。
+        // 适配全宽 210px 满幅画布的 3D 散点比例微缩：有曲面衬底时保持清透采样点，
+        // 独立 3D 点云保持立体可辨，并收细白边描边避免发糊。
         const marker = asRecord(copy.marker) ?? {};
         const nextMarker: Record<string, unknown> = { ...marker, showscale: false };
         delete nextMarker.colorbar;
-        const rawSize = nextMarker.size ?? (hasSurface3d ? 3.2 : 4);
+        const rawSize = nextMarker.size ?? (hasSurface3d ? 3.0 : 4);
         nextMarker.size = hasSurface3d
-          ? scaleMarkerSize(rawSize, 0.25, 0.7, 1.0)
-          : scaleMarkerSize(rawSize, 0.45, 1.2, 2.2);
+          ? scaleMarkerSize(rawSize, 0.42, 1.1, 1.8)
+          : scaleMarkerSize(rawSize, 0.52, 1.6, 2.8);
         if (hasSurface3d) {
           const rawOpacity = typeof nextMarker.opacity === "number" ? nextMarker.opacity : 0.72;
-          nextMarker.opacity = Math.min(rawOpacity, 0.62);
+          nextMarker.opacity = Math.min(rawOpacity, 0.68);
+        }
+        const mLine = asRecord(nextMarker.line);
+        if (mLine && typeof mLine.width === "number" && mLine.width > 0.5) {
+          nextMarker.line = { ...mLine, width: 0.5 };
         }
         copy.marker = nextMarker;
       } else {
@@ -369,8 +464,26 @@ function simplifyNonDensityTraces(
       }
       return copy;
     }
+    if (record.type === "box" || record.type === "violin") {
+      const copy: Record<string, unknown> = { ...record };
+      const marker = asRecord(record.marker) ?? {};
+      const rawSize = typeof marker.size === "number" && Number.isFinite(marker.size) ? marker.size : 6;
+      const nextMarker: Record<string, unknown> = {
+        ...marker,
+        size: Math.min(rawSize, 3.8),
+      };
+      const mLine = asRecord(marker.line);
+      if (mLine && typeof mLine.width === "number" && mLine.width > 0.7) {
+        nextMarker.line = { ...mLine, width: 0.7 };
+      }
+      copy.marker = nextMarker;
+      const line = asRecord(record.line) ?? {};
+      const rawLineW = typeof line.width === "number" && Number.isFinite(line.width) ? line.width : 2;
+      copy.line = { ...line, width: Math.min(rawLineW, 1.4) };
+      return copy;
+    }
     if (record.type === "scatter" || record.type === "scattergl") {
-      let copy: Record<string, unknown> | null = null;
+      const copy: Record<string, unknown> = { ...record };
       if (typeof record.mode === "string" && record.mode.includes("text")) {
         const parts = record.mode
           .split("+")
@@ -380,37 +493,49 @@ function simplifyNonDensityTraces(
           // 纯文本标注轨迹（如森林图右侧 HR 文本列）：缩略图直接隐藏，绝不退化成红点
           return { ...record, visible: false };
         }
-        copy = { ...record, mode: parts.join("+") };
+        copy.mode = parts.join("+");
         if (record.hovertext === undefined && record.text !== undefined) {
           copy.hovertext = record.text;
         }
         delete copy.text;
         delete copy.texttemplate;
       }
-      const marker = asRecord((copy ?? record).marker);
-      if (marker) {
-        const hasBubbleSize =
-          Array.isArray(marker.size) || (typeof marker.size === "number" && marker.size > 11);
-        const hasScale = marker.showscale === true || marker.colorbar !== undefined;
-        if (hasBubbleSize || hasScale) {
-          const target = copy ?? { ...record };
-          const nextMarker: Record<string, unknown> = { ...marker };
-          if (hasScale) {
-            nextMarker.showscale = false;
-            delete nextMarker.colorbar;
-          }
-          if (hasBubbleSize) {
-            if (marker.sizemode === "area" && typeof marker.sizeref === "number" && Number.isFinite(marker.sizeref)) {
-              nextMarker.sizeref = marker.sizeref * 4.0;
-            } else {
-              nextMarker.size = scaleMarkerSize(marker.size, 0.48, 3.5, 13);
-            }
-          }
-          target.marker = nextMarker;
-          copy = target;
+      const effectiveMode = typeof copy.mode === "string" ? copy.mode : undefined;
+      const showsMarkers = effectiveMode === undefined || effectiveMode.includes("markers");
+      const marker = asRecord(copy.marker);
+      if (showsMarkers || marker) {
+        const nextMarker: Record<string, unknown> = { ...(marker ?? {}) };
+        if (nextMarker.showscale === true || nextMarker.colorbar !== undefined) {
+          nextMarker.showscale = false;
+          delete nextMarker.colorbar;
         }
+        if (Array.isArray(nextMarker.size)) {
+          if (nextMarker.sizemode === "area" && typeof nextMarker.sizeref === "number" && Number.isFinite(nextMarker.sizeref)) {
+            nextMarker.sizeref = Number((nextMarker.sizeref * 3.0).toFixed(4));
+          } else {
+            nextMarker.size = scaleMarkerSize(nextMarker.size, 0.48, 3.5, 12);
+          }
+          if (typeof nextMarker.sizemin === "number") {
+            nextMarker.sizemin = Math.min(nextMarker.sizemin, 2.8);
+          }
+        } else if (showsMarkers) {
+          const rawSize =
+            typeof nextMarker.size === "number" && Number.isFinite(nextMarker.size)
+              ? nextMarker.size
+              : 6;
+          nextMarker.size = scaleMarkerSize(rawSize, 0.55, 2.8, 6.5);
+        }
+        const mLine = asRecord(nextMarker.line);
+        if (mLine && typeof mLine.width === "number" && mLine.width > 0.7) {
+          nextMarker.line = { ...mLine, width: 0.7 };
+        }
+        copy.marker = nextMarker;
       }
-      if (copy) return copy;
+      const line = asRecord(copy.line);
+      if (line && typeof line.width === "number" && line.width > 2.0) {
+        copy.line = { ...line, width: 2.0 };
+      }
+      return copy;
     }
     return trace;
   });
@@ -529,7 +654,7 @@ export function simplifyPlotlyForThumb(
       if (isDark && typeof copy.linecolor === "string") copy.linecolor = theme.grid;
       copy.tickfont = {
         ...(copy.tickfont && typeof copy.tickfont === "object" ? (copy.tickfont as Record<string, unknown>) : {}),
-        size: 8,
+        size: 9,
         color: theme.font,
       };
       if (hasSplom) {
@@ -588,8 +713,8 @@ export function simplifyPlotlyForThumb(
       Number.isFinite(eye.z)
     ) {
       const dist = Math.hypot(eye.x, eye.y, eye.z);
-      if (dist > 2.12) {
-        const scale = 2.06 / dist;
+      if (dist > 2.0) {
+        const scale = 1.92 / dist;
         sceneCopy.camera = {
           ...camera,
           eye: {
@@ -600,7 +725,7 @@ export function simplifyPlotlyForThumb(
         };
       }
     }
-    const sceneGrid = isDark ? theme.grid : "#d5dfdc";
+    const sceneGrid = isDark ? theme.grid : "#e4e4e7";
     for (const key of ["xaxis", "yaxis", "zaxis"]) {
       const axis = asRecord(sceneCopy[key]);
       const copy: Record<string, unknown> = axis ? { ...axis } : {};
@@ -620,13 +745,15 @@ export function simplifyPlotlyForThumb(
     }
     layout.scene = sceneCopy;
   }
-  // 地理（geo）与极坐标（polar）子图跟随主题色，避免暗色卡片出现亮色块
+  // 地理（geo）与极坐标（polar）子图跟随主题色，消除旧米黄 #fbfaf5 并在暗色下使用曜石底色
   const geo = asRecord(layout.geo);
   if (geo) {
+    const rawGeoBg = typeof geo.bgcolor === "string" ? geo.bgcolor.trim().toLowerCase() : undefined;
+    const lightGeoBg = !rawGeoBg || rawGeoBg === "#fbfaf5" ? theme.paper : geo.bgcolor;
     layout.geo = {
       ...geo,
       domain: { x: [0, 1], y: [0, 1] },
-      bgcolor: isDark ? "#141e2e" : (geo.bgcolor ?? theme.paper),
+      bgcolor: isDark ? "#111114" : lightGeoBg,
       framecolor: theme.grid,
       lataxis: { ...(asRecord(geo.lataxis) ?? {}), gridcolor: theme.grid },
       lonaxis: { ...(asRecord(geo.lonaxis) ?? {}), gridcolor: theme.grid },

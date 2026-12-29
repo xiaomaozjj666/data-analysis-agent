@@ -211,28 +211,33 @@ const ArtifactCenter = React.memo(function ArtifactCenter({
               const { Icon, label } = pickChartIcon(item.name);
               const isSelected = selected.has(item.name);
               return (
-                <SpotlightCard key={item.name} className="chart-card-spotlight" spotlightColor="rgba(128, 128, 140, 0.10)" spotlightRadius={280} tiltMax={4} hoverScale={1.015}>
+                <SpotlightCard key={item.name} className="chart-card-spotlight" spotlightColor="rgba(24, 24, 27, 0.045)" spotlightRadius={280} tilt={false} hoverScale={1}>
                 <article className="chart-card" style={{ animationDelay: `${index * 60}ms` }}>
-                  {hasBatchDownload && (
-                    <input
-                      type="checkbox"
-                      className="chart-card-checkbox"
-                      checked={isSelected}
-                      aria-label={`选中 ${item.description || item.name}`}
-                      onChange={(e) => {
-                        const next = new Set(selected);
-                        if (e.target.checked) {
-                          next.add(item.name);
-                        } else {
-                          next.delete(item.name);
-                        }
-                        setSelected(next);
-                      }}
-                    />
-                  )}
-                  {item.engine && (
-                    <span className="engine-badge">{item.engine === "plotly" ? "Plotly" : "ECharts"}</span>
-                  )}
+                  <div className="chart-card-head">
+                    <div className="chart-card-meta">
+                      <span className="chart-index">{String(index + 1).padStart(2, "0")}</span>
+                      {item.engine && (
+                        <span className="engine-badge">{item.engine === "plotly" ? "Plotly" : "ECharts"}</span>
+                      )}
+                    </div>
+                    {hasBatchDownload && (
+                      <input
+                        type="checkbox"
+                        className="chart-card-checkbox"
+                        checked={isSelected}
+                        aria-label={`选中 ${item.description || item.name}`}
+                        onChange={(e) => {
+                          const next = new Set(selected);
+                          if (e.target.checked) {
+                            next.add(item.name);
+                          } else {
+                            next.delete(item.name);
+                          }
+                          setSelected(next);
+                        }}
+                      />
+                    )}
+                  </div>
                   {item.engine === "plotly" && item.preview_url ? (
                     /* Plotly 缩略图是服务端静态 PNG，悬停无法查看数据；
                        改为 plotly.js 原地渲染的交互迷你图（与 ECharts
@@ -315,7 +320,6 @@ const ArtifactCenter = React.memo(function ArtifactCenter({
                     </div>
                   )}
                   <div className="chart-card-info">
-                    <div className="chart-index">{String(index + 1).padStart(2, "0")}</div>
                     <div className="chart-card-text">
                       <strong title={item.description || item.name}>{item.description || item.name}</strong>
                       <small>{label} · {formatBytes(item.size_bytes)} · 点击查看交互</small>

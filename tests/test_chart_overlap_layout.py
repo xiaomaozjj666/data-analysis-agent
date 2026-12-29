@@ -230,3 +230,71 @@ def test_dark_mode_scripts_cover_geo_polar_calendar_gauge_and_sankey():
     assert "cur.angleAxis" in _ECHARTS_DARK_MODE_SCRIPT
 
 
+def test_gl_refresh_script_excludes_3d_from_restyle_and_optimizes_3d_drag():
+    """gl-refresh-fix v2 严禁对 3D 场景调用 restyle/react，并抑制拖拽期 readPixels 停顿。"""
+    script = _PLOTLY_GL_REFRESH_SCRIPT
+    assert "/*gl-refresh-fix-v2*/" in script
+    assert "/gl$|3d$/i" not in script
+    assert "function has2dGl(gd)" in script
+    assert "function has3dScene(gd)" in script
+    assert "if (!gd || !window.Plotly || !has2dGl(gd)) return;" in script
+    assert "if (!gd || !window.Plotly || reacting || !has2dGl(gd)) return;" in script
+    assert "function enhance3dDrag(gd)" in script
+    assert "gl.readPixels = function ()" in script
+    assert "currentFbo !== null" in script
+    assert "cam.rotateSpeed = 1.65" in script
+    assert "cam.delay = 6" in script
+
+
+def test_plotly_dark_mode_and_template_align_tokens_and_guard_relayout():
+    """Plotly 暗色脚本须带幂等主题守卫（保留 scene.camera）并对齐 tokens.css 表面色。"""
+    from data_agent.tools._plotly_render import _PLOTLY_DARK_MODE_SCRIPT, _render_plotly_html
+
+    assert "__appliedTheme" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "update['scene.camera'] = cam;" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "#ffffff" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "#141417" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "#fbfaf5" not in _PLOTLY_DARK_MODE_SCRIPT
+    assert "#1c2433" not in _PLOTLY_DARK_MODE_SCRIPT
+
+    html = _render_plotly_html(title="t", script_src="plotly.min.js", div="<div/>")
+    assert "background:#ffffff" in html
+    assert "background:#141417" in html
+    assert "#fbfaf5" not in html
+    assert "#1c2433" not in html
+
+
+def test_plotly_scatter_3d_uses_refined_surface_orbit_uirevision_and_scale(tmp_path):
+    """后端生成的 Plotly 3D 散点使用纯粹白底、orbit 拖拽、uirevision 与克制连续色标。"""
+    from data_agent.tools._plotly_render import _CONTINUOUS_SCALE_3D
+
+    rng = np.random.default_rng(11)
+    frame = pd.DataFrame({
+        "temp": rng.normal(180, 10, 60),
+        "pressure": rng.normal(5, 0.5, 60),
+        "yield": rng.normal(92, 3, 60),
+        "score": rng.uniform(0, 100, 60),
+    })
+    viz = _visualize(tmp_path, frame, "plotly_3d_refined")
+    result = json.loads(
+        viz.invoke({
+            "chart_type": "scatter_3d",
+            "x": "temp",
+            "y": "pressure",
+            "z": "yield",
+            "color": "score",
+        })
+    )
+    layout = _plotly_layout(result)
+    assert layout.paper_bgcolor == "#ffffff"
+    assert layout.plot_bgcolor == "#ffffff"
+    assert layout.uirevision == "keep"
+    assert layout.scene.dragmode == "orbit"
+    assert layout.scene.bgcolor == "#ffffff"
+    assert layout.scene.xaxis.backgroundcolor == "#f4f4f5"
+    expected_colors = [c for _, c in _CONTINUOUS_SCALE_3D]
+    actual_colors = [c for _, c in layout.coloraxis.colorscale]
+    assert actual_colors == expected_colors
+
+
+

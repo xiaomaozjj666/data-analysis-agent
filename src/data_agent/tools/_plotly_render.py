@@ -65,6 +65,17 @@ def scatter_symbol_style(rows: int) -> tuple[float, float, float]:
     return 3.2, 0.45, 0.0  # pragma: no cover
 
 
+#: 3D 连续着色默认色标（建筑石墨 → 钢蓝 → 冰银，呼应 tokens.css 极简精密质感，
+#: 替代 Plotly 默认的荧光 Plasma/Viridis）。
+_CONTINUOUS_SCALE_3D: tuple[tuple[float, str], ...] = (
+    (0.0, "#18181B"),
+    (0.25, "#1E3A5F"),
+    (0.55, "#2D5A88"),
+    (0.80, "#638FB8"),
+    (1.0, "#A9C5DF"),
+)
+
+
 def _refine_scatter_3d(fig: Any, *, rows: int) -> None:
     """把 3D 散点从"默认毛球"调成可读、可判断空间结构的样子（就地改 fig）。
 
@@ -100,33 +111,36 @@ def _refine_scatter_3d(fig: Any, *, rows: int) -> None:
         # manual + 对数压缩比例：比 data 可读、比 cube 诚实（见 _scatter_3d_aspect）
         "aspectmode": "manual",
         "aspectratio": aspect,
+        "dragmode": "orbit",
+        "bgcolor": "#ffffff",
         # 相机：抬高俯视角（z 更大）。默认视角下竖轴几乎与视线平行，
         # 整团点看起来是"一张平板"，量纲差异被压没（实测截图对比后定的值）。
         "camera": {"eye": {"x": 1.8, "y": 0.55, "z": 0.6}, "projection": {"type": "orthographic"}},
         "xaxis": {
             "showbackground": True,
-            "backgroundcolor": "#e9e6dc",
-            "gridcolor": "rgba(16,42,42,0.24)",
-            "zerolinecolor": "rgba(16,42,42,0.32)",
+            "backgroundcolor": "#f4f4f5",
+            "gridcolor": "rgba(24,24,27,0.14)",
+            "zerolinecolor": "rgba(24,24,27,0.24)",
             "showspikes": False,
         },
         "yaxis": {
             "showbackground": True,
-            "backgroundcolor": "#e9e6dc",
-            "gridcolor": "rgba(16,42,42,0.24)",
-            "zerolinecolor": "rgba(16,42,42,0.32)",
+            "backgroundcolor": "#f4f4f5",
+            "gridcolor": "rgba(24,24,27,0.14)",
+            "zerolinecolor": "rgba(24,24,27,0.24)",
             "showspikes": False,
         },
         "zaxis": {
             "showbackground": True,
-            "backgroundcolor": "#e9e6dc",
-            "gridcolor": "rgba(16,42,42,0.24)",
-            "zerolinecolor": "rgba(16,42,42,0.32)",
+            "backgroundcolor": "#f4f4f5",
+            "gridcolor": "rgba(24,24,27,0.14)",
+            "zerolinecolor": "rgba(24,24,27,0.24)",
             "showspikes": False,
         },
     }
     fig.update_layout(
         scene=scene,
+        uirevision="keep",
         # 3D 图例横排在底部会挤压立方体高度，改为贴右侧竖排
         legend={"orientation": "v", "x": 1.0, "xanchor": "right", "y": 0.5},
         margin={"l": 0, "r": 0, "t": 56, "b": 0},
@@ -327,39 +341,58 @@ _CHART_COLORS = [
 
 
 #: Plotly 暗色模式自适应脚本：注入图表 HTML，监听主题变化动态切换背景和文字颜色。
-#: 浅色回退值与图表生成时的原始色板一致（#fbfaf5/#102a2a/#E5ECE9/#C9D5D1），
-#: 避免 applyTheme 首次执行时改变浅色图表的视觉。
-#: scattergl WebGL 图表在运行时主题 relayout（暗色脚本）后的缩放修复 +
-#: 点径自适应。plotly.js 的 gl 画布缓存在初始化时的背景色，relayout 更新
-#: layout 背景色后不会重绘 gl 画布——深度缩放（modebar/框选）后绘图区会
-#: 退回初始浅色（暗色模式下出现"白带"）。此处监听 plotly_relayout 事件：
-#: 含 WebGL 轨迹的图表在暗色主题下 react 重渲染修复白带（保留当前缩放
-#: 范围）；同时按缩放深度自适应点径/不透明度——全量 3.5px/50% 的彩色
-#: 点阵在深度放大后太淡，放大越深点越大越实，回到全量恢复点阵（浅色
-#: 主题同样需要点径自适应，白带修复才限定暗色）。自包含 IIFE，可被
-#: 预览/下载修复链注入历史产物（旧模板不含本脚本）。
-_PLOTLY_GL_REFRESH_SCRIPT = """<script>/*gl-refresh-fix*/
+#: 浅色/暗色令牌与前端 tokens.css 一致（#ffffff/#141417、#18181b/#e4e4e7、
+#: #eceef1/#27272c），避免 applyTheme 首次执行或无变化时多余 relayout。
+#: 2D WebGL（scattergl）缩放修复与点径自适应 + 3D（gl3d）拖拽流畅度优化：
+#: 1) 严格区分 2D WebGL（has2dGl：仅匹配 /gl$/i 且存在 2D xaxis/yaxis、绝不命中
+#:    scatter3d/surface/mesh3d）：3D 场景严禁调用 adaptPointSize(restyle) 或
+#:    暗色 900ms react（否则每次拖拽都会篡改 3D 点样式并整场重建卡死）。
+#: 2) 3D 场景交互优化（enhance3dDrag）：
+#:    - 抑制拖拽期间 gl-select-static 每帧对 pick FBO 的同步 gl.readPixels() GPU 停顿
+#:      （只拦截非空 FBO，保留 FRAMEBUFFER=null 的 toImage PNG 导出），松手 180ms 后
+#:      触发单次 redraw 刷新拾取缓冲，悬停读数 100% 精准；
+#:    - 将 gl3d pixelRatio 从 Plotly 硬编码的 2.0 封顶到 min(dpr, 1.5)，避免 4× 过度填充；
+#:    - 调优 camera.rotateSpeed/zoomSpeed/delay（1.65 / 1.35 / 6ms），消除 32ms 滞后感。
+#: 自包含 IIFE，带 /*gl-refresh-fix*/ 与 /*gl-refresh-fix-v2*/ 标记，可由预览/下载修复链
+#: 注入或原地升级历史产物（替换旧版误命中 /gl$|3d$/i 的脚本）。
+_PLOTLY_GL_REFRESH_SCRIPT = """<script>/*gl-refresh-fix*//*gl-refresh-fix-v2*/
 (function() {
   var bound = false, reacting = false, timer = null, polled = 0;
   var fullRanges = null;
-  // 白带修复只需每个主题状态做一次：react 会重建 gl 画布（暗色底色被
-  // 固化），后续缩放的画布重绘不再回退浅色。每次缩放都 react 意味着
-  // 每次缩放后都要全量重绘几秒——深层放大/缩小时持续抖动卡顿的来源。
+  // 白带修复只需每个主题状态做一次：react 会重建 2D gl 画布（暗色底色被固化）。
   var repaired = false;
   var lastSize = 0, lastOpacity = 0;
-  function hasGl() {
-    var gd = document.querySelector('.plotly-graph-div');
-    var traces = gd ? gd.data : [];
+  function is3dTrace(t) {
+    return /3d$|^surface$|^mesh3d$|^cone$|^streamtube$|^volume$|^isosurface$/i.test(String(t || ''));
+  }
+  function has3dScene(gd) {
+    var fl = gd && gd._fullLayout;
+    if (fl) {
+      var keys = Object.keys(fl);
+      for (var k = 0; k < keys.length; k++) {
+        if (/^scene[0-9]*$/.test(keys[k]) && fl[keys[k]]) return true;
+      }
+    }
+    var traces = (gd && gd.data) || [];
     for (var i = 0; i < traces.length; i++) {
-      if (/gl$|3d$/i.test(String(traces[i].type || ''))) return true;
+      if (is3dTrace(traces[i] && traces[i].type)) return true;
     }
     return false;
   }
   // 纯 3D 图（scatter3d / surface）没有 2D 的 xaxis/yaxis：直接读 .range 会抛
-  // TypeError（实测 3D 曲面/3D 散点预览控制台报错，缩放自适应也没绑上）。
+  // TypeError，也绝不能套用 2D scattergl 的点径自适应或 react 重建。
   function axes2d(gd) {
     var fl = gd && gd._fullLayout;
     return fl && fl.xaxis && fl.yaxis && fl.xaxis.range && fl.yaxis.range ? fl : null;
+  }
+  function has2dGl(gd) {
+    if (!gd || has3dScene(gd) || !axes2d(gd)) return false;
+    var traces = gd.data || [];
+    for (var i = 0; i < traces.length; i++) {
+      var t = String((traces[i] && traces[i].type) || '');
+      if (/gl$/i.test(t) && !is3dTrace(t)) return true;
+    }
+    return false;
   }
   function recordRanges() {
     var gd = document.querySelector('.plotly-graph-div');
@@ -384,13 +417,10 @@ _PLOTLY_GL_REFRESH_SCRIPT = """<script>/*gl-refresh-fix*/
     }
     return factor;
   }
-  // 大数据点阵缩放自适应：全量小点半透明（分组色混合），放大后点径
-  // 与不透明度随缩放倍数提升，深度缩放下依然清晰可辨。数值未变时
-  // 跳过 restyle（无变化的 restyle 也会触发一次全量重绘——深层放大
-  // 时点径封顶后每次缩放都 restyle 会造成一颤一颤）。
+  // 大数据 2D 点阵缩放自适应（仅限 2D WebGL，永不触碰 3D 轨迹）
   function adaptPointSize() {
     var gd = document.querySelector('.plotly-graph-div');
-    if (!gd || !window.Plotly) return;
+    if (!gd || !window.Plotly || !has2dGl(gd)) return;
     var z = zoomLevel();
     var size = Math.min(9, Math.max(3.5, 3.5 * Math.sqrt(z)));
     var opacity = Math.min(0.9, Math.max(0.5, 0.5 * Math.pow(z, 0.2)));
@@ -401,7 +431,7 @@ _PLOTLY_GL_REFRESH_SCRIPT = """<script>/*gl-refresh-fix*/
   }
   function refresh() {
     var gd = document.querySelector('.plotly-graph-div');
-    if (!gd || !window.Plotly || reacting) return;
+    if (!gd || !window.Plotly || reacting || !has2dGl(gd)) return;
     if (document.documentElement.dataset.theme !== 'dark') return;
     reacting = true;
     try { Plotly.react(gd, gd.data, gd.layout); } catch (e) {}
@@ -411,34 +441,123 @@ _PLOTLY_GL_REFRESH_SCRIPT = """<script>/*gl-refresh-fix*/
     clearTimeout(timer);
     timer = setTimeout(refresh, 150);
   }
-  // 滚轮缩放会连续触发大量 plotly_relayout（每次滚动一格一次）。
-  // 策略：
-  // 1) 点径随缩放连续微调（每次 relayout 立即 adaptPointSize——
-  //    实测单次 gl restyle 仅 ~7ms，delta 跳过保证封顶/回底后零操作），
-  //    避免"缩放停止后一次性跳变"造成的点径突跳感；
-  // 2) 白带修复的 react（30 万点全量重绘约 2.5s）只在缩放完全停止
-  //    900ms 后执行且每主题状态仅一次——不与连续缩放抢占主线程。
   var settleTimer = null;
   function settledApply() {
     adaptPointSize();
     clearTimeout(settleTimer);
     settleTimer = setTimeout(function () {
-      // 白带修复：每个主题状态只需一次（react 后画布底色固化），
       if (document.documentElement.dataset.theme === 'dark' && !repaired) {
         repaired = true;
         schedule();
       }
     }, 900);
   }
+  // 3D gl-plot3d 丝滑拖拽优化：消除拖拽期间 pick-FBO 的同步 readPixels GPU 停顿、
+  // 封顶过度超采样的 pixelRatio，并提升相机旋转跟手度与低延迟响应。
+  function enhanceSingleScene(sceneObj) {
+    var glplot = sceneObj && sceneObj.glplot;
+    if (!glplot || glplot.__dragOptApplied) return;
+    glplot.__dragOptApplied = true;
+    try {
+      var targetRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+      if (typeof sceneObj.pixelRatio === 'number' && sceneObj.pixelRatio > targetRatio) {
+        sceneObj.pixelRatio = targetRatio;
+      }
+      if (typeof glplot.pixelRatio === 'number' && glplot.pixelRatio > targetRatio) {
+        glplot.pixelRatio = targetRatio;
+      }
+      var cam = glplot.camera;
+      if (cam) {
+        if (typeof cam.rotateSpeed !== 'number' || cam.rotateSpeed < 1.65) cam.rotateSpeed = 1.65;
+        if (typeof cam.zoomSpeed !== 'number' || cam.zoomSpeed < 1.35) cam.zoomSpeed = 1.35;
+        if (typeof cam.delay !== 'number' || cam.delay > 6) cam.delay = 6;
+      }
+      var gl = glplot.gl;
+      if (gl && !gl.__pickReadOptApplied && typeof gl.readPixels === 'function' && typeof gl.bindFramebuffer === 'function') {
+        gl.__pickReadOptApplied = true;
+        var currentFbo = null;
+        var origBindFb = gl.bindFramebuffer.bind(gl);
+        gl.bindFramebuffer = function (target, fb) {
+          if (target === gl.FRAMEBUFFER) currentFbo = fb;
+          return origBindFb(target, fb);
+        };
+        var dragging = false;
+        var lastDragEnd = 0;
+        var pickSettleTimer = null;
+        var origReadPixels = gl.readPixels.bind(gl);
+        gl.readPixels = function () {
+          var now = (window.performance && performance.now) ? performance.now() : Date.now();
+          // 仅跳过非空 pick FBO 的拖拽中读回；toImage 绑定 FRAMEBUFFER=null 不受影响。
+          if (currentFbo !== null && (dragging || glplot._mouseRotating || (now - lastDragEnd) < 160)) {
+            return;
+          }
+          return origReadPixels.apply(null, arguments);
+        };
+        var container = sceneObj.container || gl.canvas;
+        var onDown = function (e) {
+          if (!e || e.button == null || e.button <= 2) {
+            dragging = true;
+            if (pickSettleTimer) { clearTimeout(pickSettleTimer); pickSettleTimer = null; }
+          }
+        };
+        var onUp = function () {
+          if (!dragging) return;
+          dragging = false;
+          lastDragEnd = (window.performance && performance.now) ? performance.now() : Date.now();
+          if (pickSettleTimer) clearTimeout(pickSettleTimer);
+          pickSettleTimer = setTimeout(function () {
+            pickSettleTimer = null;
+            try { if (glplot && !glplot._stopped) glplot.redraw(); } catch (_) {}
+          }, 180);
+        };
+        if (container && container.addEventListener) {
+          container.addEventListener('pointerdown', onDown, true);
+          container.addEventListener('mousedown', onDown, true);
+          container.addEventListener('touchstart', onDown, { capture: true, passive: true });
+        }
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onUp, true);
+        window.addEventListener('mouseup', onUp, true);
+        window.addEventListener('touchend', onUp, { capture: true, passive: true });
+        window.addEventListener('blur', onUp, true);
+      }
+      if (typeof glplot.redraw === 'function' && !glplot._stopped) glplot.redraw();
+    } catch (_) {}
+  }
+  function enhance3dDrag(gd) {
+    var divs = document.querySelectorAll('.plotly-graph-div');
+    var list = divs && divs.length ? divs : (gd ? [gd] : []);
+    for (var d = 0; d < list.length; d++) {
+      var fl = list[d] && list[d]._fullLayout;
+      if (!fl) continue;
+      var keys = Object.keys(fl);
+      for (var i = 0; i < keys.length; i++) {
+        if (/^scene[0-9]*$/.test(keys[i]) && fl[keys[i]] && fl[keys[i]]._scene) {
+          enhanceSingleScene(fl[keys[i]]._scene);
+        }
+      }
+    }
+  }
   function bind() {
     var gd = document.querySelector('.plotly-graph-div');
-    if (bound || !gd || !gd.on || !window.Plotly) return false;
+    if (bound || !gd || !gd.on || !gd._fullLayout || !window.Plotly) return false;
     bound = true;
-    if (hasGl()) {
+    var allDivs = document.querySelectorAll('.plotly-graph-div');
+    var any3d = false;
+    for (var d = 0; d < allDivs.length; d++) {
+      if (has3dScene(allDivs[d])) {
+        any3d = true;
+        enhance3dDrag(allDivs[d]);
+        if (allDivs[d].on) {
+          (function (el) { el.on('plotly_afterplot', function () { enhance3dDrag(el); }); })(allDivs[d]);
+        }
+      }
+    }
+    if (!any3d && has2dGl(gd)) {
       recordRanges();
       adaptPointSize();
       gd.on('plotly_relayout', settledApply);
-      // 主题切换后暗色 gl 画布重新变为未修复状态：下一次缩放时再修复
+      // 主题切换后暗色 2D gl 画布重新变为未修复状态：下一次缩放时再修复
       var themeWatcher = new MutationObserver(function () {
         repaired = false;
         lastSize = 0;
@@ -479,8 +598,10 @@ _PLOTLY_DARK_MODE_SCRIPT = (
   var _themeRetries = 0;
   function applyTheme() {
     var isDark = getIsDark();
-    document.documentElement.style.background = isDark ? '#1c2433' : '#fbfaf5';
-    document.body.style.background = isDark ? '#1c2433' : '#fbfaf5';
+    var desiredTheme = isDark ? 'dark' : 'light';
+    var pageBg = isDark ? '#141417' : '#ffffff';
+    document.documentElement.style.background = pageBg;
+    document.body.style.background = pageBg;
     var plotEl = document.querySelector('.plotly-graph-div');
     if (!plotEl || !plotEl.layout || !window.Plotly) {
       if (_themeRetries < 40) {
@@ -494,41 +615,61 @@ _PLOTLY_DARK_MODE_SCRIPT = (
       plotEl.__themeAfterplotBound = true;
       plotEl.on('plotly_afterplot', function() {
         var darkNow = getIsDark();
-        var expectedBg = darkNow ? '#1c2433' : '#fbfaf5';
-        if (plotEl.layout && plotEl.layout.paper_bgcolor !== expectedBg) {
+        var themeNow = darkNow ? 'dark' : 'light';
+        var expectedBg = darkNow ? '#141417' : '#ffffff';
+        if (plotEl.__appliedTheme !== themeNow && plotEl.layout && plotEl.layout.paper_bgcolor !== expectedBg) {
           setTimeout(applyTheme, 30);
         }
       });
     }
+    // 主题未变化时跳过冗余 Plotly.relayout：避免在 load / plotly_afterplot /
+    // 3D 拖拽期间反复重排 scene 造成画面卡顿或重置。
+    if (plotEl.__appliedTheme === desiredTheme && plotEl.layout.paper_bgcolor === pageBg) {
+      return;
+    }
+    if (!plotEl.__appliedTheme && !isDark && plotEl.layout.paper_bgcolor === '#ffffff' &&
+        (!plotEl.layout.scene || !plotEl.layout.scene.bgcolor || plotEl.layout.scene.bgcolor === '#ffffff')) {
+      plotEl.__appliedTheme = 'light';
+      return;
+    }
+    plotEl.__appliedTheme = desiredTheme;
     // 注意：relayout 的键必须是相对 figure 根节点的属性路径（如
     // 'paper_bgcolor' / 'font.color'）。带 'layout.' 前缀的写法（旧版
     // bug）在 Plotly v3 会被静默忽略，导致暗色只改了页面背景、
     // 图表画布/文字/网格仍是浅色。
     var update = {
-      'paper_bgcolor': isDark ? '#1c2433' : '#fbfaf5',
-      'plot_bgcolor': isDark ? '#1c2433' : '#fbfaf5',
-      'font.color': isDark ? '#e6eaf0' : '#102a2a',
+      'paper_bgcolor': isDark ? '#141417' : '#ffffff',
+      'plot_bgcolor': isDark ? '#141417' : '#ffffff',
+      'font.color': isDark ? '#e4e4e7' : '#18181b',
       // 标题字体色是显式写死的深色（builder 统一样式），不改它的话暗色下
       // 标题就是"深色字 + 深色底"，实测在密度图/多子图上直接看不见。
-      'title.font.color': isDark ? '#e6eaf0' : '#102a2a',
-      'legend.bgcolor': isDark ? 'rgba(28, 36, 51, 0.85)' : 'rgba(255, 255, 255, 0.82)',
-      'legend.bordercolor': isDark ? '#2a3445' : '#D9E1DE',
+      'title.font.color': isDark ? '#e4e4e7' : '#18181b',
+      'legend.bgcolor': isDark ? 'rgba(20, 20, 23, 0.88)' : 'rgba(255, 255, 255, 0.88)',
+      'legend.bordercolor': isDark ? '#27272c' : '#e4e4e7',
     };
     // 多子图（散点矩阵、密度分面、边缘直方图）的坐标轴是 xaxis/xaxis2/xaxis3…
     // 只改 xaxis/yaxis 会让其余子图保留浅色网格线，在深色底上出现刺眼白线。
     Object.keys(plotEl.layout).forEach(function(key) {
       if (!/^[xy]axis[0-9]*$/.test(key)) return;
-      update[key + '.gridcolor'] = isDark ? '#2a3445' : '#E5ECE9';
-      update[key + '.zerolinecolor'] = isDark ? '#3a4458' : '#C9D5D1';
+      update[key + '.gridcolor'] = isDark ? '#27272c' : '#eceef1';
+      update[key + '.zerolinecolor'] = isDark ? '#3f3f46' : '#d4d4d8';
     });
-    // 3D 场景的轴面板/网格/画布背景不在这套 xaxis 规则里，单独跟主题切换。
+    // 3D 场景的轴面板/网格/画布背景不在这套 xaxis 规则里，单独跟主题切换，
+    // 同时完整保留用户当前拖拽旋转后的 scene.camera。
     if (plotEl.layout.scene) {
-      update['scene.bgcolor'] = isDark ? '#1c2433' : '#fbfaf5';
+      update['scene.bgcolor'] = isDark ? '#141417' : '#ffffff';
       ['xaxis', 'yaxis', 'zaxis'].forEach(function(axis) {
-        update['scene.' + axis + '.backgroundcolor'] = isDark ? '#1a2626' : '#e9e6dc';
-        update['scene.' + axis + '.gridcolor'] = isDark ? '#2a3445' : 'rgba(16,42,42,0.24)';
-        update['scene.' + axis + '.zerolinecolor'] = isDark ? '#3a4458' : 'rgba(16,42,42,0.32)';
+        update['scene.' + axis + '.backgroundcolor'] = isDark ? '#18181c' : '#f4f4f5';
+        update['scene.' + axis + '.gridcolor'] = isDark ? 'rgba(228,228,231,0.14)' : 'rgba(24,24,27,0.14)';
+        update['scene.' + axis + '.zerolinecolor'] = isDark ? 'rgba(228,228,231,0.24)' : 'rgba(24,24,27,0.24)';
       });
+      try {
+        var activeScene = plotEl._fullLayout && plotEl._fullLayout.scene && plotEl._fullLayout.scene._scene;
+        if (activeScene && typeof activeScene.getCamera === 'function') {
+          var cam = activeScene.getCamera();
+          if (cam) update['scene.camera'] = cam;
+        }
+      } catch (_) {}
     }
     // 地理（geo/geo2…）与极坐标（polar/polar2…）子图背景/网格跟随主题切换，
     // 避免暗色模式下残留亮色地图底板或白色极坐标盘导致白色刻度不可读。
@@ -537,34 +678,34 @@ _PLOTLY_DARK_MODE_SCRIPT = (
       if (/^geo[0-9]*$/.test(key) && plotEl.layout[key]) {
         var g = plotEl.layout[key];
         if (!(key in plotEl.__lightSubplotBg)) {
-          plotEl.__lightSubplotBg[key] = g.bgcolor || '#fbfaf5';
+          plotEl.__lightSubplotBg[key] = g.bgcolor || '#ffffff';
         }
-        update[key + '.bgcolor'] = isDark ? '#141e2e' : plotEl.__lightSubplotBg[key];
-        update[key + '.framecolor'] = isDark ? '#2a3445' : 'rgba(100,116,139,0.4)';
-        update[key + '.lataxis.gridcolor'] = isDark ? 'rgba(148,163,184,0.18)' : 'rgba(100,116,139,0.22)';
-        update[key + '.lonaxis.gridcolor'] = isDark ? 'rgba(148,163,184,0.18)' : 'rgba(100,116,139,0.22)';
-        if (g.showland) update[key + '.landcolor'] = isDark ? '#243044' : (g.landcolor || '#e5ece9');
-        if (g.showocean) update[key + '.oceancolor'] = isDark ? '#141e2e' : (g.oceancolor || '#eaf3f8');
-        if (g.showcoastlines) update[key + '.coastlinecolor'] = isDark ? '#4a5a75' : (g.coastlinecolor || '#94a3b8');
-        if (g.showcountries) update[key + '.countrycolor'] = isDark ? '#3b4a62' : (g.countrycolor || '#cbd5e1');
+        update[key + '.bgcolor'] = isDark ? '#141417' : plotEl.__lightSubplotBg[key];
+        update[key + '.framecolor'] = isDark ? '#27272c' : 'rgba(113,113,122,0.35)';
+        update[key + '.lataxis.gridcolor'] = isDark ? 'rgba(228,228,231,0.12)' : 'rgba(24,24,27,0.12)';
+        update[key + '.lonaxis.gridcolor'] = isDark ? 'rgba(228,228,231,0.12)' : 'rgba(24,24,27,0.12)';
+        if (g.showland) update[key + '.landcolor'] = isDark ? '#222227' : (g.landcolor || '#f4f4f5');
+        if (g.showocean) update[key + '.oceancolor'] = isDark ? '#141417' : (g.oceancolor || '#f8fafc');
+        if (g.showcoastlines) update[key + '.coastlinecolor'] = isDark ? '#52525b' : (g.coastlinecolor || '#a1a1aa');
+        if (g.showcountries) update[key + '.countrycolor'] = isDark ? '#3f3f46' : (g.countrycolor || '#d4d4d8');
       } else if (/^polar[0-9]*$/.test(key) && plotEl.layout[key]) {
         var p = plotEl.layout[key];
         if (!(key in plotEl.__lightSubplotBg)) {
-          plotEl.__lightSubplotBg[key] = p.bgcolor || '#fbfaf5';
+          plotEl.__lightSubplotBg[key] = p.bgcolor || '#ffffff';
         }
-        update[key + '.bgcolor'] = isDark ? '#1c2433' : plotEl.__lightSubplotBg[key];
-        update[key + '.angularaxis.gridcolor'] = isDark ? '#2a3445' : '#E5ECE9';
-        update[key + '.angularaxis.linecolor'] = isDark ? '#3a4458' : '#C9D5D1';
-        update[key + '.radialaxis.gridcolor'] = isDark ? '#2a3445' : '#E5ECE9';
-        update[key + '.radialaxis.linecolor'] = isDark ? '#3a4458' : '#C9D5D1';
+        update[key + '.bgcolor'] = isDark ? '#141417' : plotEl.__lightSubplotBg[key];
+        update[key + '.angularaxis.gridcolor'] = isDark ? '#27272c' : '#eceef1';
+        update[key + '.angularaxis.linecolor'] = isDark ? '#3f3f46' : '#d4d4d8';
+        update[key + '.radialaxis.gridcolor'] = isDark ? '#27272c' : '#eceef1';
+        update[key + '.radialaxis.linecolor'] = isDark ? '#3f3f46' : '#d4d4d8';
       }
     });
     // 图内按钮（主体尺度/全量视图、显示抽样原始点）是显式写死的浅色底 + 深色字，
     // 暗色主题下会变成一块白斑；逐组跟着主题换底色/字色/描边。
     (plotEl.layout.updatemenus || []).forEach(function(_, index) {
-      update['updatemenus[' + index + '].bgcolor'] = isDark ? '#1f2733' : '#FFFFFF';
-      update['updatemenus[' + index + '].bordercolor'] = isDark ? '#2a3445' : '#CBD5D1';
-      update['updatemenus[' + index + '].font.color'] = isDark ? '#c9cfd9' : '#245C55';
+      update['updatemenus[' + index + '].bgcolor'] = isDark ? '#18181c' : '#ffffff';
+      update['updatemenus[' + index + '].bordercolor'] = isDark ? '#27272c' : '#e4e4e7';
+      update['updatemenus[' + index + '].font.color'] = isDark ? '#e4e4e7' : '#18181b';
     });
     Plotly.relayout(plotEl, update);
     // 密度视图（大数据散点聚合）的档位色板随主题切换：浅色主题下低档是
@@ -583,8 +724,8 @@ _PLOTLY_DARK_MODE_SCRIPT = (
         try { Plotly.restyle(plotEl, {'colorscale': [bandScale]}, heatmapIndexes); } catch (_) {}
       }
     }
-    document.documentElement.style.background = isDark ? '#1c2433' : '#fbfaf5';
-    document.body.style.background = isDark ? '#1c2433' : '#fbfaf5';
+    document.documentElement.style.background = pageBg;
+    document.body.style.background = pageBg;
   }
   setTimeout(applyTheme, 100);
   window.addEventListener('load', applyTheme);
@@ -698,26 +839,26 @@ def build_data_summary(
 #: 暗色规则与既有图表主题脚本使用同一个 ``html[data-theme='dark']`` 约定。
 _DATA_TABLE_STYLE = (
     "<style>"
-    ".chart-data-table{margin:8px 24px 12px;font-size:12px;line-height:1.6;color:#374151}"
-    ".chart-data-table>summary{cursor:pointer;font-weight:600;color:#245C55;"
+    ".chart-data-table{margin:8px 24px 12px;font-size:12px;line-height:1.6;color:#4a4a52}"
+    ".chart-data-table>summary{cursor:pointer;font-weight:600;color:#18181b;"
     "padding:4px 0;user-select:none}"
-    ".chart-data-table>summary:focus-visible{outline:2px solid #4E79A7;outline-offset:2px}"
+    ".chart-data-table>summary:focus-visible{outline:2px solid #18181b;outline-offset:2px}"
     ".chart-data-table-scroll{max-height:220px;overflow:auto;margin-top:6px}"
     ".chart-data-table table{border-collapse:collapse;width:100%}"
-    ".chart-data-table caption{text-align:left;color:#6b7280;font-size:12px;"
+    ".chart-data-table caption{text-align:left;color:#606069;font-size:12px;"
     "padding:0 0 6px}"
-    ".chart-data-table th,.chart-data-table td{border:1px solid #e5e7eb;"
+    ".chart-data-table th,.chart-data-table td{border:1px solid #e4e4e7;"
     "padding:4px 8px;text-align:left;white-space:nowrap}"
-    ".chart-data-table thead th{position:sticky;top:0;background:#f3f4f6;"
+    ".chart-data-table thead th{position:sticky;top:0;background:#f4f4f5;"
     "font-weight:600;z-index:1}"
-    ".chart-data-table tbody tr:nth-child(even){background:#f9fafb}"
-    "html[data-theme='dark'] .chart-data-table{color:#c9cfd9}"
-    "html[data-theme='dark'] .chart-data-table>summary{color:#9ad0c8}"
+    ".chart-data-table tbody tr:nth-child(even){background:#fafafa}"
+    "html[data-theme='dark'] .chart-data-table{color:#b4b4be}"
+    "html[data-theme='dark'] .chart-data-table>summary{color:#e4e4e7}"
     "html[data-theme='dark'] .chart-data-table th,"
-    "html[data-theme='dark'] .chart-data-table td{border-color:#2a3445}"
-    "html[data-theme='dark'] .chart-data-table thead th{background:#232c3b}"
-    "html[data-theme='dark'] .chart-data-table tbody tr:nth-child(even){background:#1f2733}"
-    "html[data-theme='dark'] .chart-data-table caption{color:#9aa4b5}"
+    "html[data-theme='dark'] .chart-data-table td{border-color:#27272c}"
+    "html[data-theme='dark'] .chart-data-table thead th{background:#18181c}"
+    "html[data-theme='dark'] .chart-data-table tbody tr:nth-child(even){background:#141417}"
+    "html[data-theme='dark'] .chart-data-table caption{color:#90909b}"
     "</style>"
 )
 
@@ -866,20 +1007,19 @@ def _render_plotly_html(
     template strings and CSS blocks.
     """
     style = (
-        "html,body{width:100%;height:100%;margin:0;background:#fbfaf5;overflow:hidden;"
-        "font-family:'IBM Plex Sans','Noto Sans SC',sans-serif}"
+        "html,body{width:100%;height:100%;margin:0;background:#ffffff;overflow:hidden;"
+        "font-family:'Inter','IBM Plex Sans','Noto Sans SC',sans-serif}"
         ".plotly-graph-div{width:100% !important;height:100% !important;min-height:240px}"
         ".layout{display:flex;flex-direction:column;height:100%}"
         ".chart-wrap{flex:1;min-height:0}"
-        ".plotly-interpretation{border-top:1px solid #e5e7eb;padding:14px 24px;background:#f9fafb;"
-        "font-size:13px;line-height:1.75;color:#374151;max-height:160px;overflow-y:auto}"
-        ".plotly-interpretation-title{font-size:12px;color:#6b7280;font-weight:600;"
+        ".plotly-interpretation{border-top:1px solid #e4e4e7;padding:14px 24px;background:#fafafa;"
+        "font-size:13px;line-height:1.75;color:#4a4a52;max-height:160px;overflow-y:auto}"
+        ".plotly-interpretation-title{font-size:12px;color:#606069;font-weight:600;"
         "margin-bottom:6px;letter-spacing:0.5px}"
-        # 暗色模式：数据解读卡片必须随主题换肤，否则暗背景下一块白色
-        # 卡片非常突兀（iframe 文档由 chart-theme-bridge 设置 data-theme）。
-        "html[data-theme='dark'] .plotly-interpretation{border-top-color:#2a3445;"
-        "background:#1c2433;color:#c9cfd9}"
-        "html[data-theme='dark'] .plotly-interpretation-title{color:#9aa4b5}"
+        # 暗色模式：数据解读卡片随 tokens.css 曜石黑换肤（iframe 文档由 chart-theme-bridge 设置 data-theme）。
+        "html[data-theme='dark'] .plotly-interpretation{border-top-color:#27272c;"
+        "background:#141417;color:#b4b4be}"
+        "html[data-theme='dark'] .plotly-interpretation-title{color:#90909b}"
     )
     if full_page:
         body = (

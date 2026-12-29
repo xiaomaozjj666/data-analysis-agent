@@ -195,11 +195,16 @@ def _echarts_scatter3d(
             "boxWidth": 130,
             "boxDepth": 130,
             "boxHeight": 100,
-            # 限制滚轮缩放范围：防止缩到看不见或推进盒体内部迷失视角
+            # 限制滚轮缩放范围：防止缩到看不见或推进盒体内部迷失视角；
+            # 调高旋转/缩放/平移灵敏度并降低阻尼（默认 0.8 拖沓感强），左键拖拽跟手流畅。
             "viewControl": {
                 "projection": "perspective",
                 "autoRotate": False,
-                "rotateSensitivity": 1.6,
+                "rotateMouseButton": "left",
+                "rotateSensitivity": 2.2,
+                "zoomSensitivity": 1.5,
+                "panSensitivity": 1.5,
+                "damping": 0.45,
                 "distance": 210,
                 "minDistance": 100,
                 "maxDistance": 420,

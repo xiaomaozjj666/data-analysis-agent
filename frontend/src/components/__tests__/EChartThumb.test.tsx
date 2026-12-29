@@ -167,7 +167,7 @@ function densityOverlayOption(): Record<string, unknown> {
 }
 
 describe("EChartThumb.simplifyForThumb", () => {
-  it("keeps minimal tooltip for line/bar so hover reveals data", () => {
+  it("keeps minimal zero-transition side-wing tooltip for line/bar so hover reveals data without flicker", () => {
     const option = simplifyForThumb(
       {
         tooltip: { trigger: "axis", formatter: "function(p){return p;}" },
@@ -182,10 +182,148 @@ describe("EChartThumb.simplifyForThumb", () => {
         trigger: "axis",
         backgroundColor: "#ffffff",
         appendToBody: true,
+        transitionDuration: 0,
         padding: [4, 7],
       }),
     );
+    expect(String((option.tooltip as { extraCssText?: string }).extraCssText)).toContain("transition:none !important");
     expect((option.xAxis as Array<Record<string, unknown>>)[0].name).toBeUndefined();
+  });
+
+  it("locks tooltip docking side deterministically by static wing budget (216px) and centers Y stably", () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", { value: 1920, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: 1080, configurable: true });
+    try {
+      // 右列卡片（1920×1080 下右侧仅剩 210px < 216px）：无论动态 tipW 是 150 还是 196，
+      // 始终锁定在左侧翼区，绝不左右翻边；且 Y 固定居中于 plot box，不随指针上下跳动。
+      const rightColRect = {
+        left: 1120,
+        right: 1710,
+        top: 220,
+        bottom: 430,
+        width: 590,
+        height: 210,
+        x: 1120,
+        y: 220,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const rightColOpt = simplifyForThumb(
+        { tooltip: { trigger: "axis" }, series: [{ type: "bar", data: [1, 2] }] },
+        false,
+        () => rightColRect,
+      );
+      const posFn = (rightColOpt.tooltip as {
+        position: (
+          pt: [number, number],
+          p: unknown,
+          d: HTMLElement,
+          r: unknown,
+          size: { contentSize: [number, number]; viewSize: [number, number] },
+        ) => [number, number];
+      }).position;
+      const dummyDom = document.createElement("div");
+      const [x1, y1] = posFn([100, 15], null, dummyDom, null, { contentSize: [150, 70], viewSize: [590, 210] });
+      const [x2, y2] = posFn([420, 195], null, dummyDom, null, { contentSize: [196, 70], viewSize: [590, 210] });
+      expect(x1).toBe(-160);
+      expect(x2).toBe(-206);
+      expect(y1).toBe(70);
+      expect(y2).toBe(70);
+
+      // 左列卡片（右侧剩余 850px >= 216px）：始终停靠在右侧翼区
+      const leftColRect = {
+        left: 478,
+        right: 1068,
+        top: 220,
+        bottom: 430,
+        width: 590,
+        height: 210,
+        x: 478,
+        y: 220,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const leftColOpt = simplifyForThumb(
+        { tooltip: { trigger: "axis" }, series: [{ type: "bar", data: [1, 2] }] },
+        false,
+        () => leftColRect,
+      );
+      const leftPosFn = (leftColOpt.tooltip as { position: typeof posFn }).position;
+      expect(leftPosFn([200, 30], null, dummyDom, null, { contentSize: [180, 60], viewSize: [590, 210] })).toEqual([
+        600,
+        75,
+      ]);
+
+      // 窄屏 390×844 单列（左右均仅 28px < 216px）：零遮挡停靠在画布上方且水平严格落在视口内
+      Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
+      const mobileRect = {
+        left: 28,
+        right: 362,
+        top: 260,
+        bottom: 470,
+        width: 334,
+        height: 210,
+        x: 28,
+        y: 260,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const mobileOpt = simplifyForThumb(
+        { tooltip: { trigger: "axis" }, series: [{ type: "bar", data: [1, 2] }] },
+        false,
+        () => mobileRect,
+      );
+      const mobilePosFn = (mobileOpt.tooltip as { position: typeof posFn }).position;
+      const [mx, my] = mobilePosFn([120, 100], null, dummyDom, null, { contentSize: [180, 72], viewSize: [334, 210] });
+      expect(my).toBe(-82); // -tipH - 10，严格位于画布上方（零遮挡）
+      expect(mobileRect.left + mx).toBeGreaterThanOrEqual(8);
+      expect(mobileRect.left + mx + 180).toBeLessThanOrEqual(390 - 8);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: origW, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: origH, configurable: true });
+    }
+  });
+
+  it("scales 2D scatter/line geometry proportionally and suppresses heatmap emphasis shadow bleed", () => {
+    const scatterOpt = simplifyForThumb(
+      {
+        xAxis: { type: "value" },
+        yAxis: { type: "value" },
+        series: [
+          { type: "scatter", symbolSize: 10, data: [[1, 2]] },
+          { type: "effectScatter", symbolSize: 20, data: [[3, 4]] },
+          { type: "scatter", data: [[5, 6]] },
+          { type: "line", symbolSize: 8, lineStyle: { width: 3.5 }, data: [1, 2, 3] },
+        ],
+      },
+      false,
+    );
+    const series = scatterOpt.series as Array<Record<string, unknown>>;
+    expect(series[0].symbolSize).toBe(6);
+    expect(series[1].symbolSize).toBe(8);
+    expect(series[2].symbolSize).toBe(6);
+    expect(series[3].symbolSize).toBe(4);
+    expect((series[3].lineStyle as { width: number }).width).toBe(2);
+
+    const hmOpt = simplifyForThumb(
+      {
+        visualMap: { min: 0, max: 100, inRange: { color: ["#edf3f9", "#2c5f8d"] } },
+        series: [
+          {
+            type: "heatmap",
+            emphasis: { itemStyle: { shadowBlur: 14, shadowColor: "rgba(0,0,0,0.5)", borderColor: "#102a2a" } },
+            data: [[0, 0, 50]],
+          },
+        ],
+      },
+      false,
+    );
+    const hmEmphasis = ((hmOpt.series as Array<Record<string, unknown>>)[0].emphasis as {
+      itemStyle: Record<string, unknown>;
+    }).itemStyle;
+    expect(hmEmphasis.shadowBlur).toBe(0);
+    expect(hmEmphasis.shadowColor).toBe("transparent");
+    expect(hmEmphasis.borderColor).toBe("#102a2a");
   });
 
   it("prevents dense 2D axis overlaps by forcing hideOverlap and overriding interval: 0 to auto", () => {
@@ -204,7 +342,7 @@ describe("EChartThumb.simplifyForThumb", () => {
     const xLabel = (option.xAxis as { axisLabel: Record<string, unknown> }).axisLabel;
     expect(xLabel.interval).toBe("auto");
     expect(xLabel.hideOverlap).toBe(true);
-    expect(xLabel.fontSize).toBe(8);
+    expect(xLabel.fontSize).toBe(9);
     expect(xLabel.margin).toBe(4);
 
     // 横向柱状图放宽右侧留白，防止 100,000 等末位刻度数字贴边裁切
@@ -246,8 +384,61 @@ describe("EChartThumb.simplifyForThumb", () => {
     );
     const darkColors = (dark.visualMap as { inRange: { color: string[] } }).inRange.color;
     expect(darkColors).not.toEqual(colors);
+    expect(darkColors[0]).toBe("#1b1b20");
     expect(darkColors[2]).not.toBe("#2C5F8D");
     expect(/^#[0-9a-f]{6}$/i.test(darkColors[2])).toBe(true);
+
+    // 暗色浅→深顺序热力图（如 demo_01/03）：单调暗→亮（#1b1b20 起步，绝不出现反序灰白带），且白色网格边框转为 #141417
+    const seqDark = simplifyForThumb(
+      {
+        visualMap: {
+          min: 0,
+          max: 100,
+          inRange: { color: ["#F8FAFC", "#E2E8F0", "#94A3B8", "#3B6C9E", "#1E3A5F"] },
+        },
+        series: [
+          {
+            type: "heatmap",
+            itemStyle: { borderColor: "#ffffff", borderWidth: 1.5 },
+            emphasis: { itemStyle: { shadowBlur: 8, borderColor: "#18181b" } },
+            data: [[0, 0, 50]],
+          },
+        ],
+      },
+      true,
+    );
+    const seqColors = (seqDark.visualMap as { inRange: { color: string[] } }).inRange.color;
+    expect(seqColors[0]).toBe("#1b1b20");
+    const hexLightness = (h: string) => {
+      const n = parseInt(h.slice(1), 16);
+      const r = ((n >> 16) & 255) / 255;
+      const g = ((n >> 8) & 255) / 255;
+      const b = (n & 255) / 255;
+      return (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
+    };
+    for (let i = 1; i < seqColors.length; i++) {
+      expect(hexLightness(seqColors[i])).toBeGreaterThan(hexLightness(seqColors[i - 1]));
+    }
+    const seqSeries = (seqDark.series as Array<Record<string, unknown>>)[0];
+    expect((seqSeries.itemStyle as { borderColor: string }).borderColor).toBe("#141417");
+    expect(((seqSeries.emphasis as { itemStyle: { borderColor: string } }).itemStyle).borderColor).toBe("#e4e4e7");
+
+    // 暗色发散热力图（如 demo_03/03 相关性矩阵）：近白中点压至 #222228，两侧平滑亮起
+    const divDark = simplifyForThumb(
+      {
+        visualMap: {
+          min: -1,
+          max: 1,
+          inRange: { color: ["#BE123C", "#F4F4F5", "#1E3A5F"] },
+        },
+        series: [{ type: "heatmap", data: [[0, 0, 0]] }],
+      },
+      true,
+    );
+    const divColors = (divDark.visualMap as { inRange: { color: string[] } }).inRange.color;
+    expect(divColors[1]).toBe("#222228");
+    expect(hexLightness(divColors[0])).toBeGreaterThan(0.5);
+    expect(hexLightness(divColors[2])).toBeGreaterThan(0.5);
   });
 
   it("hides 3D axis names and colliding tick labels, styles dark/light splitLines, and shrinks scatter3D symbols", () => {
@@ -266,7 +457,7 @@ describe("EChartThumb.simplifyForThumb", () => {
         name: "",
         axisLabel: expect.objectContaining({ show: false }),
         axisTick: expect.objectContaining({ show: false }),
-        splitLine: expect.objectContaining({ show: true, lineStyle: expect.objectContaining({ color: "#d8e0dd" }) }),
+        splitLine: expect.objectContaining({ show: true, lineStyle: expect.objectContaining({ color: "#e4e4e7" }) }),
       }),
     );
     // 显式置空串而非删除：避免 echarts-gl 合并默认轴名 "X"/"Y"/"Z"
@@ -275,8 +466,8 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect((option.zAxis3D as Record<string, unknown>).name).toBe("");
     // 3D 散点点径缩细、不透明度适度柔和，避免密集点云在缩略卡糊成色块
     const scatterSeries = (option.series as Array<Record<string, unknown>>)[0];
-    expect(scatterSeries.symbolSize).toBe(2.25);
-    expect((scatterSeries.itemStyle as { opacity: number }).opacity).toBe(0.72);
+    expect(scatterSeries.symbolSize).toBe(2.75);
+    expect((scatterSeries.itemStyle as { opacity: number }).opacity).toBe(0.74);
     // 纯 3D 图表不注入多余的 2D grid
     expect(option.grid).toBeUndefined();
   });
@@ -313,21 +504,21 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(grid3D.axisTick).toEqual({ show: false });
     expect(grid3D.axisPointer).toEqual({ show: false });
     expect(grid3D.splitLine).toEqual(
-      expect.objectContaining({ show: true, lineStyle: expect.objectContaining({ color: "#d8e0dd" }) }),
+      expect.objectContaining({ show: true, lineStyle: expect.objectContaining({ color: "#e4e4e7" }) }),
     );
     expect(grid3D.viewControl).toEqual(
       expect.objectContaining({
         alpha: 22,
         beta: 38,
         center: [0, 0, 0],
-        distance: 178,
+        distance: 172,
         autoRotate: false,
       }),
     );
-    expect((option.series as Array<Record<string, unknown>>)[0].symbolSize).toBe(2.2);
+    expect((option.series as Array<Record<string, unknown>>)[0].symbolSize).toBe(2.6);
     expect(option.grid).toBeUndefined();
 
-    // 数组形式 grid3D + 过大 box 尺寸等比缩放到 16:10 缩略图安全边界，未设置 distance 默认 178，暗色同步暗网格
+    // 数组形式 grid3D + 过大 box 尺寸等比缩放到 210px 全宽缩略图安全边界，未设置 distance 默认 172，暗色同步暗网格
     const multi = simplifyForThumb(
       {
         grid3D: [
@@ -340,10 +531,10 @@ describe("EChartThumb.simplifyForThumb", () => {
     );
     const grids = multi.grid3D as Array<Record<string, unknown>>;
     expect(grids[0].top).toBe(0);
-    expect(grids[0].boxHeight).toBeLessThanOrEqual(72);
-    expect(grids[0].boxWidth).toBeLessThanOrEqual(105);
-    expect((grids[0].viewControl as { distance: number }).distance).toBe(178);
-    expect((grids[0].splitLine as { lineStyle: { color: string } }).lineStyle.color).toBe("#333d54");
+    expect(grids[0].boxHeight).toBeLessThanOrEqual(76);
+    expect(grids[0].boxWidth).toBeLessThanOrEqual(112);
+    expect((grids[0].viewControl as { distance: number }).distance).toBe(172);
+    expect((grids[0].splitLine as { lineStyle: { color: string } }).lineStyle.color).toBe("#27272c");
     expect((grids[1].viewControl as { distance: number }).distance).toBe(158);
   });
 
@@ -374,18 +565,39 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(tm.right).toBe(4);
     expect(tm.roam).toBe(false);
     expect(tm.breadcrumb).toEqual({ show: false });
-    expect(tm.label).toEqual(expect.objectContaining({ fontSize: 8, overflow: "truncate" }));
+    expect(tm.label).toEqual(expect.objectContaining({ show: true, fontSize: 9, overflow: "truncate", formatter: "{b}" }));
+    expect(typeof tm.labelLayout).toBe("function");
+    const layoutFn = tm.labelLayout as (p: { rect?: { width: number; height: number } }) => Record<string, unknown>;
+    expect(layoutFn({ rect: { width: 30, height: 18 } })).toEqual({ fontSize: 0 });
+    expect(layoutFn({ rect: { width: 120, height: 50 } })).toEqual({ hideOverlap: true });
     expect(tm.upperLabel).toEqual({ show: false });
-    expect(tm.itemStyle).toEqual(expect.objectContaining({ borderColor: "#fbfaf5", borderWidth: 1, gapWidth: 1 }));
+    expect(tm.itemStyle).toEqual(expect.objectContaining({ borderColor: "#ffffff", borderWidth: 1, gapWidth: 1 }));
     expect(treemap.grid).toBeUndefined();
 
     const darkTreemap = simplifyForThumb(
-      { series: [{ type: "treemap", itemStyle: { borderColor: "#ffffff", borderWidth: 2 }, data: [{ name: "华东", value: 10 }] }] },
+      {
+        series: [
+          {
+            type: "treemap",
+            itemStyle: { borderColor: "#ffffff", borderWidth: 2 },
+            levels: [
+              { itemStyle: { borderColor: "#ffffff", strokeColor: "#ffffff", borderWidth: 2, gapWidth: 2 } },
+              { itemStyle: { borderColor: "#ffffff", borderWidth: 1 } },
+            ],
+            data: [{ name: "华东", value: 10 }],
+          },
+        ],
+      },
       true,
     );
-    expect((darkTreemap.series as Array<Record<string, unknown>>)[0].itemStyle).toEqual(
-      expect.objectContaining({ borderColor: "#1c2433", borderWidth: 1, gapWidth: 1 }),
+    const darkTm = (darkTreemap.series as Array<Record<string, unknown>>)[0];
+    expect(darkTm.itemStyle).toEqual(
+      expect.objectContaining({ borderColor: "#141417", borderWidth: 1, gapWidth: 1 }),
     );
+    const darkLevels = darkTm.levels as Array<{ itemStyle: Record<string, unknown> }>;
+    expect(darkLevels[0].itemStyle.borderColor).toBe("#141417");
+    expect(darkLevels[0].itemStyle.strokeColor).toBe("#141417");
+    expect(darkLevels[1].itemStyle.borderColor).toBe("#141417");
 
     const flow = simplifyForThumb(
       {
@@ -398,11 +610,11 @@ describe("EChartThumb.simplifyForThumb", () => {
       false,
     );
     const [funnel, sankey, sunburst] = flow.series as Array<Record<string, unknown>>;
-    expect(funnel).toEqual(expect.objectContaining({ top: 6, bottom: 6, left: 8, right: 8 }));
-    expect((funnel.label as { fontSize: number }).fontSize).toBe(8);
+    expect(funnel).toEqual(expect.objectContaining({ top: 8, bottom: 8, left: 14, right: 14 }));
+    expect((funnel.label as { fontSize: number }).fontSize).toBe(9);
     expect(sankey).toEqual(expect.objectContaining({ top: 6, bottom: 6, left: 8, right: 8 }));
     expect(sunburst.center).toEqual(["50%", "50%"]);
-    expect(sunburst.radius).toEqual(["10%", "88%"]);
+    expect(sunburst.radius).toEqual(["12%", "88%"]);
     expect((sunburst.label as { show: boolean }).show).toBe(false);
     expect(flow.grid).toBeUndefined();
   });
@@ -410,6 +622,7 @@ describe("EChartThumb.simplifyForThumb", () => {
   it("recenters single pie/donut while leaving multi-pie subplots untouched", () => {
     const donut = simplifyForThumb(
       {
+        graphic: [{ type: "text", left: "42%", top: "57%", style: { text: "GMV 1.2亿" } }],
         series: [
           {
             type: "pie",
@@ -425,16 +638,37 @@ describe("EChartThumb.simplifyForThumb", () => {
     );
     const s = (donut.series as Array<Record<string, unknown>>)[0];
     expect(s.center).toEqual(["50%", "50%"]);
-    expect(s.radius).toEqual(["42%", "78%"]);
+    expect(s.radius).toEqual(["48%", "82%"]);
     expect(s.label).toEqual({ show: false });
     expect(s.labelLine).toEqual({ show: false });
+    expect((donut.graphic as Array<Record<string, unknown>>)[0]).toEqual(
+      expect.objectContaining({ left: "center", top: "middle" }),
+    );
     expect(donut.grid).toBeUndefined();
+
+    // 环形图中心 KPI 标签保持可见
+    const centerLabelDonut = simplifyForThumb(
+      {
+        series: [
+          {
+            type: "pie",
+            radius: ["50%", "78%"],
+            label: { show: true, position: "center", formatter: "总GMV" },
+            data: [{ name: "抖音", value: 100 }],
+          },
+        ],
+      },
+      false,
+    );
+    expect((centerLabelDonut.series as Array<Record<string, unknown>>)[0].label).toEqual(
+      expect.objectContaining({ show: true, position: "center", fontSize: 11 }),
+    );
 
     const solidPie = simplifyForThumb(
       { series: [{ type: "pie", radius: "50%", center: ["35%", "60%"], data: [{ name: "A", value: 1 }] }] },
       false,
     );
-    expect((solidPie.series as Array<Record<string, unknown>>)[0].radius).toBe("76%");
+    expect((solidPie.series as Array<Record<string, unknown>>)[0].radius).toBe("80%");
 
     // 多饼图子图：保留原有子图坐标与半径，避免叠在一起
     const multiPie = simplifyForThumb(
@@ -469,9 +703,9 @@ describe("EChartThumb.simplifyForThumb", () => {
     expect(single.radar).toEqual(
       expect.objectContaining({
         center: ["50%", "52%"],
-        radius: "54%",
-        nameGap: 3,
-        axisName: expect.objectContaining({ fontSize: 7, color: "#9aa0a6" }),
+        radius: "62%",
+        nameGap: 5,
+        axisName: expect.objectContaining({ fontSize: 9, color: "#d4d4d8" }),
       }),
     );
     expect(single.grid).toBeUndefined();
@@ -822,10 +1056,10 @@ describe("EChartThumb component", () => {
       true,
     );
     const gs = (gauge.series as Array<Record<string, unknown>>)[0];
-    expect((gs.title as Record<string, unknown>).color).toBe("#9aa0a6");
+    expect((gs.title as Record<string, unknown>).color).toBe("#d4d4d8");
     expect((gs.title as Record<string, unknown>).offsetCenter).toEqual([0, "74%"]);
     expect((gs.detail as Record<string, unknown>).offsetCenter).toEqual([0, "18%"]);
-    expect(((gs.axisLine as Record<string, unknown>).lineStyle as Record<string, unknown>).color).toEqual([[1, "#2e3545"]]);
+    expect(((gs.axisLine as Record<string, unknown>).lineStyle as Record<string, unknown>).color).toEqual([[1, "#27272c"]]);
 
     const sankey = simplifyForThumb(
       {
@@ -835,6 +1069,6 @@ describe("EChartThumb component", () => {
     );
     const sk = (sankey.series as Array<Record<string, unknown>>)[0];
     expect((sk.label as Record<string, unknown>).show).toBe(false);
-    expect((sk.label as Record<string, unknown>).color).toBe("#9aa0a6");
+    expect((sk.label as Record<string, unknown>).color).toBe("#d4d4d8");
   });
 });

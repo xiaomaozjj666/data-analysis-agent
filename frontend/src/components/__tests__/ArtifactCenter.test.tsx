@@ -43,6 +43,17 @@ describe("ArtifactCenter", () => {
     expect(screen.getByText(/清洗后的数据集/)).toBeTruthy();
     // 引擎徽章（筛选按钮也含 ECharts/Plotly 文本，徽章用 class 精确断言）
     expect(document.querySelectorAll(".engine-badge").length).toBe(2);
+    // 卡片顶栏独立承载序号、引擎徽章与勾选框，且禁用 3D tilt 杜绝悬停抖动
+    expect(document.querySelectorAll(".chart-card-head").length).toBe(2);
+    expect(document.querySelectorAll(".chart-card-spotlight.has-tilt").length).toBe(0);
+    for (const head of document.querySelectorAll(".chart-card-head")) {
+      expect(head.querySelector(".chart-index")).toBeTruthy();
+      expect(head.querySelector(".engine-badge")).toBeTruthy();
+    }
+    for (const thumb of document.querySelectorAll(".chart-thumbnail")) {
+      expect(thumb.querySelector(".engine-badge")).toBeNull();
+      expect(thumb.querySelector(".chart-card-checkbox")).toBeNull();
+    }
   });
 
   it("shows empty state when there are no artifacts", () => {

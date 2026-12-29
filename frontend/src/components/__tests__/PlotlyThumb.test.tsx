@@ -134,12 +134,12 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect((data[0] as { type: string }).type).toBe("scatter");
     expect(layout.title).toBeUndefined();
     expect(layout.showlegend).toBe(false);
-    expect(layout.paper_bgcolor).toBe("#fbfaf5");
+    expect(layout.paper_bgcolor).toBe("#ffffff");
     // 迷你卡不做拖拽缩放（点击卡片是打开完整交互图）
     expect(layout.dragmode).toBe(false);
     expect(layout.hovermode).not.toBe(false);
     expect(layout.hoverlabel).toEqual(
-      expect.objectContaining({ bgcolor: "#102a2a" }),
+      expect.objectContaining({ bgcolor: "#18181b" }),
     );
     expect((layout.xaxis as Record<string, unknown>).title).toBeUndefined();
     expect((layout.margin as { t: number }).t).toBeLessThan(20); // 大图边距被压缩
@@ -147,9 +147,9 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
 
   it("uses dark theme colors when isDark", () => {
     const { layout } = simplifyPlotlyForThumb(figureResponse, true);
-    expect(layout.paper_bgcolor).toBe("#1c2433");
-    expect((layout.font as { color: string }).color).toBe("#c9cfd9");
-    expect((layout.hoverlabel as { bgcolor: string }).bgcolor).toBe("#10151f");
+    expect(layout.paper_bgcolor).toBe("#141417");
+    expect((layout.font as { color: string }).color).toBe("#d4d4d8");
+    expect((layout.hoverlabel as { bgcolor: string }).bgcolor).toBe("#18181c");
   });
 
   it("暗色模式下提亮极深色线条与色板，防止预分析折线图在暗底隐形", () => {
@@ -176,6 +176,51 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect((layout.colorway as string[])[1]).toBe("#0f766e");
     // 原 figure 不被污染
     expect(darkLineFig.data[0].line.color).toBe("#18181b");
+
+    // 有彩度机构深蓝 #1E3A5F 在暗色下保留蓝色相平滑提亮（绝不漂白成 #e4e4e7），漏斗深→浅单色梯阶保持单调递进
+    const navyAndFunnelFig = {
+      data: [
+        {
+          type: "scatter",
+          mode: "markers",
+          x: [1, 2],
+          y: [3, 4],
+          marker: { color: "#1E3A5F", size: 8 },
+        },
+        {
+          type: "funnel",
+          y: ["曝光", "详情", "加购", "下单", "成交"],
+          x: [100, 62, 31, 18.5, 14.2],
+          marker: { color: ["#1E3A5F", "#2D5A88", "#4B7BA8", "#7BA1C7", "#B0CBE3"] },
+        },
+      ],
+      layout: { colorway: ["#18181b", "#1E3A5F", "#0F766E"] },
+    };
+    const { data: navyData, layout: navyLayout } = simplifyPlotlyForThumb(navyAndFunnelFig, true);
+    const navyScatter = navyData[0] as { marker: { color: string } };
+    expect(navyScatter.marker.color).not.toBe("#e4e4e7");
+    expect(navyScatter.marker.color).not.toBe("#1E3A5F");
+    // 保留蓝色相（B 通道明显大于 R 通道）
+    const hexRgb = (hex: string) => {
+      const n = parseInt(hex.slice(1), 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255] as const;
+    };
+    const [nr, , nb] = hexRgb(navyScatter.marker.color);
+    expect(nb).toBeGreaterThan(nr + 60);
+
+    const funnelColors = (navyData[1] as { marker: { color: string[] } }).marker.color;
+    expect(funnelColors[0]).not.toBe("#e4e4e7");
+    const lums = funnelColors.map((hex) => {
+      const [r, g, b] = hexRgb(hex);
+      return (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
+    });
+    for (let i = 1; i < lums.length; i++) {
+      expect(lums[i]).toBeGreaterThan(lums[i - 1]);
+    }
+    const cw = navyLayout.colorway as string[];
+    expect(cw[0]).toBe("#e4e4e7"); // 无彩度碳黑 -> 银白
+    expect(cw[1]).not.toBe("#e4e4e7"); // 机构深蓝 -> 钢蓝
+    expect(cw[2]).toBe("#0F766E"); // 矿物青 -> 保留
   });
 
   it("普通图也去掉图内按钮（迷你图不是交互目标）", () => {
@@ -349,14 +394,14 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     expect(light.layout.margin).toEqual({ l: 2, r: 2, t: 2, b: 2 });
     const lightScene = light.layout.scene as Record<string, unknown>;
     expect(lightScene.domain).toEqual({ x: [0, 1], y: [0, 1] });
-    expect(lightScene.bgcolor).toBe("#fbfaf5");
+    expect(lightScene.bgcolor).toBe("#ffffff");
     const lightEye = (lightScene.camera as { eye: { x: number; y: number; z: number } }).eye;
-    expect(Math.hypot(lightEye.x, lightEye.y, lightEye.z)).toBeCloseTo(2.06, 2);
+    expect(Math.hypot(lightEye.x, lightEye.y, lightEye.z)).toBeCloseTo(1.92, 2);
     for (const axisKey of ["xaxis", "yaxis", "zaxis"]) {
       const axis = lightScene[axisKey] as Record<string, unknown>;
       expect(axis.title).toEqual({ text: "" });
       expect(axis.showticklabels).toBe(false);
-      expect(axis.backgroundcolor).toBe("#fbfaf5");
+      expect(axis.backgroundcolor).toBe("#ffffff");
       expect((axis.tickfont as { size: number }).size).toBe(7);
     }
     const [surfaceTrace, scatterTrace] = light.data as Array<Record<string, unknown>>;
@@ -367,11 +412,11 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
     const scatterMarker = scatterTrace.marker as Record<string, unknown>;
     expect(scatterMarker.showscale).toBe(false);
     expect(scatterMarker.colorbar).toBeUndefined();
-    // 与 surface 叠加时 scatter3d 点径缩细至 ~0.8，避免 WebGL 大球盖死响应曲面
-    expect(scatterMarker.size).toBe(0.8);
-    expect(scatterMarker.opacity).toBe(0.62);
+    // 与 surface 叠加时 scatter3d 按 210px 满幅画布比例微缩（3.2 * 0.42 = 1.34），清透不盖死响应曲面
+    expect(scatterMarker.size).toBe(1.34);
+    expect(scatterMarker.opacity).toBe(0.68);
 
-    // 独立 scatter3d（无 surface 衬底）保留更易读的点云尺寸
+    // 独立 scatter3d（无 surface 衬底）保留更易读的点云尺寸（4 * 0.52 = 2.08）
     const standaloneScatter = simplifyPlotlyForThumb(
       {
         data: [{ type: "scatter3d", x: [1, 2], y: [3, 4], z: [5, 6], marker: { size: 4, opacity: 0.85 } }],
@@ -380,15 +425,15 @@ describe("PlotlyThumb.simplifyPlotlyForThumb", () => {
       false,
     );
     const standaloneMarker = (standaloneScatter.data[0] as Record<string, unknown>).marker as Record<string, unknown>;
-    expect(standaloneMarker.size).toBe(1.8);
+    expect(standaloneMarker.size).toBe(2.08);
     expect(standaloneMarker.opacity).toBe(0.85);
     expect(((standaloneScatter.layout.scene as Record<string, unknown>).camera as { eye: { x: number } }).eye.x).toBe(1.1);
 
     // 暗色模式同步 scene 背景与墙面底色，不污染原 figure
     const dark = simplifyPlotlyForThumb(surfaceFig, true);
     const darkScene = dark.layout.scene as Record<string, unknown>;
-    expect(darkScene.bgcolor).toBe("#1c2433");
-    expect((darkScene.xaxis as Record<string, unknown>).backgroundcolor).toBe("#1c2433");
+    expect(darkScene.bgcolor).toBe("#141417");
+    expect((darkScene.xaxis as Record<string, unknown>).backgroundcolor).toBe("#141417");
     expect((surfaceFig.data[0] as Record<string, unknown>).colorbar).toBeTruthy();
     expect(((surfaceFig.data[1] as Record<string, unknown>).marker as { size: number }).size).toBe(3.2);
   });
@@ -481,7 +526,7 @@ describe("PlotlyThumb component", () => {
       unknown[],
       Record<string, unknown>,
     ];
-    expect(layout.paper_bgcolor).toBe("#1c2433");
+    expect(layout.paper_bgcolor).toBe("#141417");
   });
 
   it("密度图切主题后把暗色档位色标真正交给 plotly.react", async () => {
@@ -580,8 +625,36 @@ describe("PlotlyThumb component", () => {
     expect((scatter.data[0] as { mode: string; marker: { size: number[] } }).mode).toBe("markers");
     expect((scatter.data[0] as { text?: unknown }).text).toBeUndefined();
     expect((scatter.data[0] as { hovertext?: unknown }).hovertext).toEqual(["A", "B"]);
-    expect((scatter.data[0] as { marker: { size: number[] } }).marker.size).toEqual([9.6, 13]);
+    expect((scatter.data[0] as { marker: { size: number[] } }).marker.size).toEqual([9.6, 12]);
     expect((scatter.data[1] as { visible: boolean }).visible).toBe(false);
+
+    // 统一微缩比例：普通 scatter/scattergl 标量点径（含默认 6 与 6..11 区间）、线宽、箱线/小提琴离群点与边线全部比例收细
+    const unified = simplifyPlotlyForThumb(
+      {
+        data: [
+          { type: "scatter", mode: "markers", x: [1, 2], y: [3, 4], marker: { size: 8, line: { width: 1.5 } } },
+          { type: "scattergl", mode: "markers", x: [1, 2], y: [3, 4] },
+          { type: "scatter", mode: "lines", x: [1, 2], y: [3, 4], line: { width: 3.5 } },
+          { type: "scatter", mode: "markers", x: [1], y: [2], marker: { size: [100, 400], sizemode: "area", sizeref: 2 } },
+          { type: "box", y: [1, 2, 3, 20], marker: { size: 7, line: { width: 1.2 } }, line: { width: 2.2 } },
+          { type: "violin", y: [1, 2, 3, 4] },
+        ],
+        layout: {},
+      },
+      false,
+    );
+    const [sScalar, sDefault, sLine, sArea, boxT, violinT] = unified.data as Array<Record<string, unknown>>;
+    expect((sScalar.marker as { size: number; line: { width: number } }).size).toBe(4.4);
+    expect((sScalar.marker as { line: { width: number } }).line.width).toBe(0.7);
+    expect((sDefault.marker as { size: number }).size).toBe(3.3);
+    expect((sLine.line as { width: number }).width).toBe(2);
+    expect(sLine.marker).toBeUndefined();
+    expect((sArea.marker as { sizeref: number }).sizeref).toBe(6);
+    expect((boxT.marker as { size: number; line: { width: number } }).size).toBe(3.8);
+    expect((boxT.marker as { line: { width: number } }).line.width).toBe(0.7);
+    expect((boxT.line as { width: number }).width).toBe(1.4);
+    expect((violinT.marker as { size: number }).size).toBe(3.8);
+    expect((violinT.line as { width: number }).width).toBe(1.4);
 
     const geo = simplifyPlotlyForThumb(
       {
@@ -648,17 +721,17 @@ describe("PlotlyThumb component", () => {
       },
       true,
     );
-    expect((geoRes.layout.geo as Record<string, unknown>).bgcolor).toBe("#141e2e");
+    expect((geoRes.layout.geo as Record<string, unknown>).bgcolor).toBe("#111114");
     expect(geoRes.layout.margin).toEqual({ l: 2, r: 2, t: 2, b: 2 });
 
     const polarRes = simplifyPlotlyForThumb(
       {
         data: [{ type: "barpolar", r: [10], theta: ["东亚"] }],
-        layout: { polar: { bgcolor: "#fbfaf5" } },
+        layout: { polar: { bgcolor: "#ffffff" } },
       },
       true,
     );
-    expect((polarRes.layout.polar as Record<string, unknown>).bgcolor).toBe("#1c2433");
+    expect((polarRes.layout.polar as Record<string, unknown>).bgcolor).toBe("#141417");
 
     const multiAxisRes = simplifyPlotlyForThumb(
       {
@@ -672,7 +745,7 @@ describe("PlotlyThumb component", () => {
       true,
     );
     expect((multiAxisRes.layout.yaxis2 as Record<string, unknown>).title).toBeUndefined();
-    expect((multiAxisRes.layout.yaxis2 as Record<string, unknown>).gridcolor).toBe("#39435c");
+    expect((multiAxisRes.layout.yaxis2 as Record<string, unknown>).gridcolor).toBe("#27272c");
   });
 
   it("renders a zero-overlap Side-Wing portal tooltip on plotly_hover and clears cleanly on unhover/leave/click/scroll", async () => {

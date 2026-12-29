@@ -15,11 +15,11 @@ _ECHARTS_PALETTE = _CHART_COLORS
 
 # 文本/网格/背景色：与前端 tokens.css 亮色令牌一致（fg-default/border-default），
 # 图表嵌在前端 iframe 里时不产生色差
-_ECHARTS_TEXT_COLOR = "#1a1d29"
-_ECHARTS_TEXT_SECONDARY = "#6b7280"
-_ECHARTS_GRID_COLOR = "#e4e6ea"
+_ECHARTS_TEXT_COLOR = "#18181b"
+_ECHARTS_TEXT_SECONDARY = "#606069"
+_ECHARTS_GRID_COLOR = "#e4e4e7"
 _ECHARTS_BG_COLOR = "#ffffff"
-_ECHARTS_BORDER_COLOR = "#eef0f3"
+_ECHARTS_BORDER_COLOR = "#eceef1"
 
 # 字体栈：与前端 tokens.css 一致（Inter 优先），图表与外层界面字形统一
 _ECHARTS_FONT_FAMILY = (
@@ -237,7 +237,7 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     btn.setAttribute('aria-label', isDark ? '切换到亮色' : '切换到暗色');
   }
 
-  // 系列色板双向映射：亮色学术色板为白底设计，在 #1a1b1e 暗底上明度不足发闷；
+  // 系列色板双向映射：亮色学术色板为白底设计，在 #141417 暗底上明度不足发闷；
   // 切暗色时逐色提亮（保持色相），映射为双射，切回亮色可精确还原。
   // LP/DP 顺序与 Python _ECHARTS_PALETTE 一致；LR/DR 是 _hex_to_rgba 输出的前缀形态。
   var LP = ['#2c5f8d', '#d97745', '#4f9d7c', '#c75d63', '#7a6fb0',
@@ -254,10 +254,11 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     for (i = 0; i < LP.length; i++) t[toDark ? LP[i] : DP[i]] = toDark ? DP[i] : LP[i];
     if (toDark) {
       // 符号描边白→融入暗底；系列级深色文字→亮字；柱顶标签等次级文字→暗色次级色
-      t['#fff'] = '#1a1b1e'; t['#ffffff'] = '#1a1b1e'; t['#1a1d29'] = '#e8eaed';
-      t['#6b7280'] = '#9aa0a6';
+      t['#fff'] = '#141417'; t['#ffffff'] = '#141417'; t['#1a1d29'] = '#e4e4e7';
+      t['#18181b'] = '#e4e4e7'; t['#6b7280'] = '#a1a1aa'; t['#606069'] = '#a1a1aa';
     } else {
-      t['#1a1b1e'] = '#ffffff'; t['#e8eaed'] = '#1a1d29'; t['#9aa0a6'] = '#6b7280';
+      t['#141417'] = '#ffffff'; t['#1a1b1e'] = '#ffffff'; t['#e4e4e7'] = '#18181b';
+      t['#e8eaed'] = '#18181b'; t['#a1a1aa'] = '#606069'; t['#9aa0a6'] = '#606069';
     }
     return t;
   }
@@ -294,33 +295,42 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
 
   function applyTheme() {
     var isDark = getIsDark();
+    var desiredTheme = isDark ? 'dark' : 'light';
     // 支持多实例（仪表盘导出页注入 __echartsInstances 数组）；
     // 单图页回退 __echartsInstance，行为与重构前完全一致。
     var __charts = window.__echartsInstances || (window.__echartsInstance ? [window.__echartsInstance] : []);
     for (var __ci = 0; __ci < __charts.length; __ci++) { var chart = __charts[__ci];
-      // 暗色值与前端 tokens.css 一致（border/fg/canvas 令牌），亮色值与 Python 常量一致
-      var axisColor = isDark ? '#2e2f33' : '#e4e6ea';
-      var splitColor = isDark ? '#2e2f33' : '#eef0f3';
-      var labelColor = isDark ? '#9aa0a6' : '#6b7280';
-      var textColor = isDark ? '#e8eaed' : '#1a1d29';
-      var tooltipBg = isDark ? 'rgba(36,37,40,0.98)' : 'rgba(255,255,255,0.98)';
+      // 主题未变时跳过冗余 setOption（避免在初始浅色加载或重复回调中重绘 3D 场景、
+      // 触发 echarts-gl 动画锁导致首秒拖拽无响应）。
+      if (chart.__appliedTheme === desiredTheme) continue;
+      if (!chart.__appliedTheme && !isDark) {
+        chart.__appliedTheme = 'light';
+        continue;
+      }
+      chart.__appliedTheme = desiredTheme;
+      // 暗色值与前端 tokens.css 一致（#141417 / #27272c / #e4e4e7），亮色值与 Python 常量一致
+      var axisColor = isDark ? '#27272c' : '#e4e4e7';
+      var splitColor = isDark ? '#27272c' : '#eceef1';
+      var labelColor = isDark ? '#a1a1aa' : '#606069';
+      var textColor = isDark ? '#e4e4e7' : '#18181b';
+      var tooltipBg = isDark ? 'rgba(24,24,28,0.96)' : 'rgba(255,255,255,0.98)';
       var axisUpdate = function() {
         return { axisLabel: { color: labelColor }, axisLine: { lineStyle: { color: axisColor } },
                  splitLine: { lineStyle: { color: splitColor } }, nameTextStyle: { color: labelColor } };
       };
       var update = {
-        backgroundColor: isDark ? '#1a1b1e' : '#ffffff',
+        backgroundColor: isDark ? '#141417' : '#ffffff',
         // 顶层调色板跟随主题：饼/旭日/矩形树等靠 palette 自动分色的图同步提亮
         color: isDark ? DP : LP,
         textStyle: { color: textColor },
         title: { textStyle: { color: textColor }, subtextStyle: { color: labelColor } },
         legend: { textStyle: { color: labelColor },
                   // 未激活图例：亮灰在暗底上反而比激活项更显眼，暗色换成暗灰
-                  inactiveColor: isDark ? '#5f6368' : '#d1d5db' },
+                  inactiveColor: isDark ? '#52525b' : '#d4d4d8' },
         toolbox: { iconStyle: { borderColor: labelColor },
-                   emphasis: { iconStyle: { borderColor: isDark ? '#6fa8d6' : '#2C5F8D' } },
+                   emphasis: { iconStyle: { borderColor: isDark ? '#e4e4e7' : '#18181b' } },
                    // 工具箱导出 PNG 背景跟随主题，避免暗色图表配白底不可读
-                   feature: { saveAsImage: { backgroundColor: isDark ? '#1a1b1e' : '#ffffff' } } },
+                   feature: { saveAsImage: { backgroundColor: isDark ? '#141417' : '#ffffff' } } },
         tooltip: { backgroundColor: tooltipBg, borderColor: axisColor, textStyle: { color: textColor } }
       };
       try {
@@ -365,8 +375,8 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
         if (cur.calendar && cur.calendar.length) {
           update.calendar = cur.calendar.map(function() {
             return {
-              itemStyle: { color: isDark ? '#23252a' : '#ffffff', borderColor: isDark ? '#1a1b1e' : '#ffffff' },
-              splitLine: { lineStyle: { color: isDark ? '#3a3d45' : '#cbd5e1' } },
+              itemStyle: { color: isDark ? '#1b1b20' : '#ffffff', borderColor: isDark ? '#141417' : '#ffffff' },
+              splitLine: { lineStyle: { color: isDark ? '#3f3f46' : '#d4d4d8' } },
               dayLabel: { color: labelColor },
               monthLabel: { color: labelColor },
               yearLabel: { color: textColor }
@@ -477,9 +487,9 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
             }
             if (s.type === 'heatmap') {
               m.itemStyle = m.itemStyle || {};
-              m.itemStyle.borderColor = isDark ? '#1a1b1e' : '#ffffff';
+              m.itemStyle.borderColor = isDark ? '#141417' : '#ffffff';
               m.label = m.label || {};
-              m.label.color = isDark ? '#e8eaed' : '#1a1d29';
+              m.label.color = isDark ? '#e4e4e7' : '#18181b';
               // 数据项级预置白字（亮色深格）：暗色色板极值格反转为亮色，
               // 同步翻成深字保证强相关/高值格可读，切回亮色还原白字。
               // 复制整项再改色：label 里可能还有 show/formatter/position
@@ -511,8 +521,8 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
               }
             }
             if (s.type === 'scatter' && s.name === '\u5747\u503c') {
-              m.itemStyle = { color: isDark ? '#1a1b1e' : '#ffffff',
-                              borderColor: isDark ? '#e8eaed' : '#1a1d29', borderWidth: 1.5 };
+              m.itemStyle = { color: isDark ? '#141417' : '#ffffff',
+                              borderColor: isDark ? '#e4e4e7' : '#18181b', borderWidth: 1.5 };
             }
             if (s.type === 'scatter') {
               // 快照是初始态，而 datazoom 自适应点径会实时改 symbolSize /
@@ -543,21 +553,21 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
         chart.setOption(update);
       } catch (e) { /* noop */ }
     }
-    document.documentElement.style.background = isDark ? (window.__pageBgDark || '#1a1b1e') : (window.__pageBgLight || '#ffffff');
+    document.documentElement.style.background = isDark ? (window.__pageBgDark || '#141417') : (window.__pageBgLight || '#ffffff');
     // tooltip 内联说明文字/分隔线：formatter 用 var(--tt-muted)/var(--tt-border) 引用，这里统一切换
-    document.documentElement.style.setProperty('--tt-muted', isDark ? '#9aa0a6' : '#6b7280');
-    document.documentElement.style.setProperty('--tt-border', isDark ? '#2e2f33' : '#e4e6ea');
-    document.body.style.background = isDark ? (window.__pageBgDark || '#1a1b1e') : (window.__pageBgLight || '#ffffff');
-    document.body.style.color = isDark ? '#e8eaed' : '#1a1d29';
+    document.documentElement.style.setProperty('--tt-muted', isDark ? '#a1a1aa' : '#606069');
+    document.documentElement.style.setProperty('--tt-border', isDark ? '#27272c' : '#e4e4e7');
+    document.body.style.background = isDark ? (window.__pageBgDark || '#141417') : (window.__pageBgLight || '#ffffff');
+    document.body.style.color = isDark ? '#e4e4e7' : '#18181b';
     var interp = document.querySelector('.interpretation');
     if (interp) {
-      interp.style.background = isDark ? '#202124' : '#f9fafb';
-      interp.style.color = isDark ? '#bdc1c6' : '#374151';
-      interp.style.borderTopColor = isDark ? '#2e2f33' : '#e4e6ea';
+      interp.style.background = isDark ? '#141417' : '#fafafa';
+      interp.style.color = isDark ? '#b4b4be' : '#4a4a52';
+      interp.style.borderTopColor = isDark ? '#27272c' : '#e4e4e7';
     }
     var interpTitle = document.querySelector('.interpretation-title');
     if (interpTitle) {
-      interpTitle.style.color = isDark ? '#9aa0a6' : '#6b7280';
+      interpTitle.style.color = isDark ? '#90909b' : '#606069';
     }
     // 同步切换按钮图标与提示
     updateToggleUI(isDark);
@@ -602,7 +612,7 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     if (e.data && e.data.type === 'download-png') {
       var chart = window.__echartsInstance;
       if (chart) {
-        var url = chart.getDataURL({type: 'png', pixelRatio: 2, backgroundColor: getIsDark() ? '#1a1b1e' : '#fff'});
+        var url = chart.getDataURL({type: 'png', pixelRatio: 2, backgroundColor: getIsDark() ? '#141417' : '#fff'});
         parent.postMessage({type: 'png-data', data: url}, '*');
       }
     }
@@ -659,7 +669,7 @@ _ECHARTS_HTML_TEMPLATE = """<!doctype html>
   .theme-toggle:active {{ transform: translateY(0); }}
   .theme-toggle svg {{ display: block; }}
   html[data-theme='dark'] .theme-toggle {{
-    background: rgba(26,27,30,0.92); border-color: #2e2f33; color: #e8eaed;
+    background: rgba(20,20,23,0.92); border-color: #27272c; color: #e4e4e7;
   }}
 </style>
 </head>
@@ -678,6 +688,18 @@ _ECHARTS_HTML_TEMPLATE = """<!doctype html>
   var el = document.getElementById('chart');
   var chart = echarts.init(el, null, {{renderer: 'canvas', devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)}});
   var option = {option};
+  if (option && option.grid3D) {{
+    var _g3 = Array.isArray(option.grid3D) ? option.grid3D : [option.grid3D];
+    for (var _gi = 0; _gi < _g3.length; _gi++) {{
+      if (!_g3[_gi]) continue;
+      var _vc = _g3[_gi].viewControl = _g3[_gi].viewControl || {{}};
+      if (_vc.rotateSensitivity == null) _vc.rotateSensitivity = 2.2;
+      if (_vc.zoomSensitivity == null) _vc.zoomSensitivity = 1.5;
+      if (_vc.panSensitivity == null) _vc.panSensitivity = 1.5;
+      if (_vc.damping == null) _vc.damping = 0.45;
+      if (_vc.rotateMouseButton == null) _vc.rotateMouseButton = 'left';
+    }}
+  }}
   chart.setOption(option, true);
   // 标题防重叠（title-fit）：主/副标题按容器实际宽度截断，右侧让出工具箱与
   // 亮/暗按钮。ECharts 标题不会自动换行或避让，长标题在窄预览里会直接压到

@@ -42,8 +42,96 @@ function stripFunctions(node: unknown): unknown {
   return node;
 }
 
+function parseHexRgb(color: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (!m) return null;
+  const raw = m[1];
+  const hex = raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw;
+  const n = parseInt(hex, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function isLightBorderColor(color: unknown): boolean {
+  if (typeof color !== "string") return false;
+  const trimmed = color.trim().toLowerCase();
+  if (trimmed === "white") return true;
+  const rgb = parseHexRgb(trimmed);
+  if (!rgb) return false;
+  const [, , l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  return l >= 0.85;
+}
+
+function isVeryDarkColor(color: unknown): boolean {
+  if (typeof color !== "string") return false;
+  const rgb = parseHexRgb(color);
+  if (!rgb) return false;
+  const [, , l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  return l < 0.25;
+}
+
+// 暗色画布热力图色带自适应：
+// 1. 浅→深单调色带（如 #F8FAFC → #1E3A5F 或 #F4F4F5 → #D97706 → #9F1239）：
+//    整体翻转为严格单调的暗→亮阶梯（#1b1b20 起步至高值亮色 L≈0.66），保留各段色相，消除反序灰白带；
+// 2. 发散色带含近白中点（如相关性矩阵红→#F4F4F5→蓝）：
+//    将近白中点压至曜石中性灰 #222228，两侧翼平滑升亮至两端高对比度；
+// 3. 其它常规色带：沿用深色提亮策略。
+function adaptHeatmapColorsForDark(sourceColors: string[]): string[] {
+  const parsed = sourceColors.map((hex) => {
+    const rgb = parseHexRgb(hex);
+    return { hex, hsl: rgb ? rgbToHsl(rgb[0], rgb[1], rgb[2]) : null };
+  });
+  const n = parsed.length;
+  const firstHsl = parsed[0]?.hsl;
+  const lastHsl = parsed[n - 1]?.hsl;
+
+  if (n >= 2 && firstHsl && lastHsl && firstHsl[2] >= 0.85 && lastHsl[2] <= 0.45) {
+    const [anchorH, anchorS] = lastHsl;
+    return parsed.map((entry, idx) => {
+      if (idx === 0) return "#1b1b20";
+      if (!entry.hsl) return entry.hex;
+      const t = idx / (n - 1);
+      const targetL = 0.11 + t * (0.66 - 0.11);
+      const [h, s] = entry.hsl;
+      const useOwnHue = s >= 0.2;
+      const outH = useOwnHue ? h : anchorH;
+      const outS = useOwnHue
+        ? Math.min(0.82, Math.max(s, 0.38))
+        : Math.min(0.55, Math.max(anchorS * (0.45 + 0.55 * t), 0.24));
+      return hslToHex(outH, outS, targetL);
+    });
+  }
+
+  if (n >= 3) {
+    let midIdx = -1;
+    let maxMidL = 0;
+    for (let i = 1; i < n - 1; i++) {
+      const l = parsed[i].hsl?.[2] ?? 0;
+      if (l >= 0.88 && l > maxMidL) {
+        maxMidL = l;
+        midIdx = i;
+      }
+    }
+    if (midIdx > 0) {
+      return parsed.map((entry, idx) => {
+        if (idx === midIdx) return "#222228";
+        if (!entry.hsl) return entry.hex;
+        const sideLen = idx < midIdx ? midIdx : n - 1 - midIdx;
+        const d = Math.abs(idx - midIdx) / Math.max(1, sideLen);
+        const targetL = 0.24 + d * (0.60 - 0.24);
+        const [h, s] = entry.hsl;
+        return hslToHex(h, Math.min(0.78, Math.max(s, 0.42)), targetL);
+      });
+    }
+  }
+
+  return sourceColors.map((hex, idx) => {
+    if (idx === 0 && n >= 3 && (parsed[0].hsl?.[2] ?? 0) >= 0.9) return "#1b1b20";
+    return boostForDark(hex);
+  });
+}
+
 // #RRGGBB → HSL，暗色画布上把深色系提亮：热力图单元格颜色是
-// visualMap 阶色板（浅→深蓝/红），深色端在 #1c2433 画布上几乎与
+// visualMap 阶色板（浅→深蓝/红），深色端在 #141417 画布上几乎与
 // 背景融为一体；只提亮明度 < 0.6 的颜色，浅色端保持不变，色相不受影响。
 function boostForDark(hex: string): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hex);
@@ -304,12 +392,14 @@ function simplifyForThumb(
   delete output.legend;
   delete output.toolbox;
   delete output.dataZoom;
+  delete output.backgroundColor;
   output.animation = false;
 
-  // 文字/轴线随主题：浅色画布（#fbfaf5）用深灰文字，深色画布
-  // （#1c2433）用浅灰文字——迷你图首次渲染时读取当前主题。
-  const textColor = isDark ? "#9aa0a6" : "#5f6368";
-  const axisColor = isDark ? "#4a4b50" : "#c7ccd4";
+  // 文字/轴线/网格与 tokens.css 纯黑白灰精密体系对齐：
+  // 浅色画布 #ffffff、深色画布 #141417，彻底去除米黄与蓝灰。
+  const textColor = isDark ? "#d4d4d8" : "#3f3f46";
+  const axisColor = isDark ? "#3f3f46" : "#d4d4d8";
+  const gridColor = isDark ? "#27272c" : "#eceef1";
 
   // 密度视图（大数据散点）走独立分支：档位色板、轴与 grids 的处理都与普通
   // 图表不同，且必须是"整组换色"而不是按亮度提亮（见上方 density 区块）。
@@ -333,21 +423,7 @@ function simplifyForThumb(
     const sourceColors = (
       ((sourceVm.inRange as Record<string, unknown> | undefined)?.color as string[] | undefined) ?? DEFAULT_HEATMAP_PALETTE
     );
-    const mappedColors = isDark
-      ? sourceColors.map((hex, idx) => {
-          // 暖色多段热力图（如错误率矩阵，起始色接近纯白/米白）在深色卡片中压低最低档底色，
-          // 避免整块热力图变成刺眼白块；保留高值亮色端。
-          if (idx === 0 && sourceColors.length >= 3) {
-            const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-            if (m) {
-              const n = parseInt(m[1], 16);
-              const [, , l] = rgbToHsl((n >> 16) & 255, (n >> 8) & 255, n & 255);
-              if (l >= 0.9) return "#232b3a";
-            }
-          }
-          return boostForDark(hex);
-        })
-      : sourceColors;
+    const mappedColors = isDark ? adaptHeatmapColorsForDark(sourceColors) : sourceColors;
     output.visualMap = {
       min: sourceVm.min,
       max: sourceVm.max,
@@ -355,24 +431,62 @@ function simplifyForThumb(
       inRange: { color: mappedColors },
     };
   } else {
+    const THUMB_TOOLTIP_WING_BUDGET = 216;
+    const THUMB_TOOLTIP_GAP = 10;
+    const THUMB_TOOLTIP_MARGIN = 8;
+    const THUMB_TOOLTIP_VERTICAL_BUDGET = 140;
     const thumbTooltipPosition = (
-      point: [number, number],
+      _point: [number, number],
       _params: unknown,
       _dom: HTMLElement,
       _rect: unknown,
       size: { contentSize: [number, number]; viewSize: [number, number] },
     ): [number, number] => {
-      // 浮窗放在 211×132 缩略画布外侧的卡片留白翼区，彻底不遮挡图表主体；
-      // 结合容器在视口中的实际位置自动选右侧或左侧翼区，绝不溢出浏览器视口。
+      // 零抖动侧翼停靠：
+      // 1. 仅根据静态容器 hostRect 与固定最坏翼宽预算（216px）锁定停靠侧，绝不随动态 tipW 翻边；
+      // 2. 纵坐标稳定居中于画布，不跟随指针上下跳动；
+      // 3. 窄屏（如 390×844 / 单列）两侧均不足 216px 时优先零遮挡停靠在画布上方或下方，兜底选较大一侧。
       const [tipW, tipH] = size.contentSize;
       const [viewW, viewH] = size.viewSize;
-      const y = Math.max(0, Math.min(point[1] - tipH / 2, viewH - tipH));
+      const y = Math.max(0, Math.min(Math.round((viewH - tipH) / 2), viewH - tipH));
       const hostRect = getHostRect?.();
-      const canPlaceRight = !hostRect || hostRect.right + tipW + 16 <= window.innerWidth;
-      const canPlaceLeft = !hostRect || hostRect.left - tipW - 16 >= 0;
-      if (canPlaceRight) return [viewW + 10, y];
-      if (canPlaceLeft) return [-tipW - 10, y];
-      return [Math.max(0, Math.min(point[0] + 10, viewW - tipW)), y];
+      if (!hostRect) return [viewW + THUMB_TOOLTIP_GAP, y];
+
+      const spaceRight = window.innerWidth - hostRect.right;
+      const spaceLeft = hostRect.left;
+      if (spaceRight >= THUMB_TOOLTIP_WING_BUDGET) {
+        return [viewW + THUMB_TOOLTIP_GAP, y];
+      }
+      if (spaceLeft >= THUMB_TOOLTIP_WING_BUDGET) {
+        return [-tipW - THUMB_TOOLTIP_GAP, y];
+      }
+
+      const centeredX = Math.max(
+        THUMB_TOOLTIP_MARGIN - hostRect.left,
+        Math.min(
+          Math.round((viewW - tipW) / 2),
+          window.innerWidth - hostRect.left - tipW - THUMB_TOOLTIP_MARGIN,
+        ),
+      );
+      const spaceTop = hostRect.top;
+      const spaceBottom = window.innerHeight - hostRect.bottom;
+      const minVerticalNeeded = tipH + THUMB_TOOLTIP_GAP + THUMB_TOOLTIP_MARGIN;
+      const verticalBudget = Math.max(minVerticalNeeded, THUMB_TOOLTIP_VERTICAL_BUDGET);
+      if (spaceTop >= verticalBudget) {
+        return [centeredX, -tipH - THUMB_TOOLTIP_GAP];
+      }
+      if (spaceBottom >= verticalBudget) {
+        return [centeredX, viewH + THUMB_TOOLTIP_GAP];
+      }
+      if (spaceTop >= minVerticalNeeded) {
+        return [centeredX, -tipH - THUMB_TOOLTIP_GAP];
+      }
+      if (spaceBottom >= minVerticalNeeded) {
+        return [centeredX, viewH + THUMB_TOOLTIP_GAP];
+      }
+      return spaceRight >= spaceLeft
+        ? [viewW + THUMB_TOOLTIP_GAP, y]
+        : [-tipW - THUMB_TOOLTIP_GAP, y];
     };
     const trigger =
       output.tooltip &&
@@ -384,14 +498,15 @@ function simplifyForThumb(
       trigger,
       appendToBody: true,
       confine: false,
+      transitionDuration: 0,
       position: thumbTooltipPosition,
       padding: [4, 7],
-      backgroundColor: isDark ? "#232b3a" : "#ffffff",
-      borderColor: isDark ? "#3a4258" : "#d8dce3",
+      backgroundColor: isDark ? "#18181c" : "#ffffff",
+      borderColor: isDark ? "#27272c" : "#e4e4e7",
       borderWidth: 1,
-      textStyle: { color: isDark ? "#e8ebf0" : "#333a45", fontSize: 11 },
+      textStyle: { color: isDark ? "#f7f7f8" : "#18181b", fontSize: 11 },
       extraCssText:
-        "max-width:200px;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.14);line-height:1.38;pointer-events:none;",
+        "max-width:200px;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.14);line-height:1.38;pointer-events:none;transition:none !important;",
     };
   }
 
@@ -399,12 +514,12 @@ function simplifyForThumb(
     if (!axis || typeof axis !== "object") return axis;
     const a: Record<string, unknown> = { ...(axis as Record<string, unknown>) };
     delete a.name;
-    // 默认值放在展开之后：迷你图固定 8px、hideOverlap 与主题色，
+    // 默认值放在展开之后：全宽 210px 缩略图使用清晰 9px 刻度、hideOverlap 与主题色，
     // 并将强制全量绘制的 interval: 0 改为 "auto" 以消除密集类目 X 轴重叠。
     const rawLabel = asRecord(a.axisLabel) ?? {};
     const label: Record<string, unknown> = {
       ...rawLabel,
-      fontSize: 8,
+      fontSize: 9,
       margin: 4,
       hideOverlap: true,
       color: textColor,
@@ -413,8 +528,21 @@ function simplifyForThumb(
       label.interval = "auto";
     }
     a.axisLabel = label;
-    if (typeof a.axisLine !== "object") {
+    const rawAxisLine = asRecord(a.axisLine);
+    if (!rawAxisLine) {
       a.axisLine = { lineStyle: { color: axisColor } };
+    } else if (rawAxisLine.show !== false) {
+      a.axisLine = {
+        ...rawAxisLine,
+        lineStyle: { ...(asRecord(rawAxisLine.lineStyle) ?? {}), color: axisColor },
+      };
+    }
+    const rawSplitLine = asRecord(a.splitLine);
+    if (rawSplitLine && rawSplitLine.show !== false) {
+      a.splitLine = {
+        ...rawSplitLine,
+        lineStyle: { ...(asRecord(rawSplitLine.lineStyle) ?? {}), color: gridColor },
+      };
     }
     return a;
   };
@@ -430,7 +558,7 @@ function simplifyForThumb(
   // 且透视投影下三条 3D 轴的刻度数字在缩略图里必然在角落撞车叠字（如 205/0、0..7 糊成一片）。
   // 与 Plotly 3D 缩略图保持一致：隐掉轴名、刻度文字与刻度线，仅保留随主题着色的干净 3D 空间网格；
   // 悬停仍通过侧翼提示卡读取精确三维坐标。
-  const grid3dSplitColor = isDark ? "#333d54" : "#d8e0dd";
+  const grid3dSplitColor = isDark ? "#27272c" : "#e4e4e7";
   const ax3d = (axis: unknown): unknown => {
     const record = asRecord(axis);
     if (!record) return axis;
@@ -473,7 +601,7 @@ function simplifyForThumb(
     const rawW = typeof copy.boxWidth === "number" && Number.isFinite(copy.boxWidth) ? copy.boxWidth : 100;
     const rawD = typeof copy.boxDepth === "number" && Number.isFinite(copy.boxDepth) ? copy.boxDepth : 100;
     const rawH = typeof copy.boxHeight === "number" && Number.isFinite(copy.boxHeight) ? copy.boxHeight : 100;
-    const scale = Math.min(1, 105 / Math.max(rawW, rawD), 72 / rawH);
+    const scale = Math.min(1, 112 / Math.max(rawW, rawD), 76 / rawH);
     if (scale < 1) {
       copy.boxWidth = Math.round(rawW * scale);
       copy.boxDepth = Math.round(rawD * scale);
@@ -482,7 +610,7 @@ function simplifyForThumb(
 
     const vc = asRecord(copy.viewControl) ?? {};
     const rawDist = typeof vc.distance === "number" && Number.isFinite(vc.distance) ? vc.distance : undefined;
-    const distance = rawDist === undefined ? 178 : rawDist > 184 ? 178 : rawDist;
+    const distance = rawDist === undefined ? 172 : rawDist > 180 ? 172 : rawDist;
     copy.viewControl = {
       ...vc,
       center: [0, 0, 0],
@@ -499,7 +627,7 @@ function simplifyForThumb(
   if (Array.isArray(output.grid3D)) output.grid3D = output.grid3D.map(normalizeGrid3D);
   else if (output.grid3D && typeof output.grid3D === "object") output.grid3D = normalizeGrid3D(output.grid3D);
 
-  // 单雷达坐标系居中收紧（多雷达子图保留原有坐标布局），防底边顶点标签被裁切
+  // 单雷达坐标系居中收紧（多雷达子图保留原有坐标布局），适配全宽 210px 缩略画布
   const normalizeRadar = (entry: unknown): unknown => {
     const record = asRecord(entry);
     if (!record) return entry;
@@ -507,9 +635,9 @@ function simplifyForThumb(
     const copy: Record<string, unknown> = {
       ...record,
       center: ["50%", "52%"],
-      radius: "54%",
-      nameGap: 3,
-      axisName: { ...existingAxisName, fontSize: 7, color: textColor },
+      radius: "62%",
+      nameGap: 5,
+      axisName: { ...existingAxisName, fontSize: 9, color: textColor },
     };
     delete copy.name;
     return copy;
@@ -537,11 +665,11 @@ function simplifyForThumb(
       dayLabel: { show: false },
       itemStyle: {
         ...itemStyle,
-        borderColor: isDark ? "#1c2433" : "#fbfaf5",
+        borderColor: isDark ? "#141417" : "#ffffff",
         borderWidth: 0.8,
-        color: isDark ? "#232b3a" : "#ffffff",
+        color: isDark ? "#1b1b20" : "#ffffff",
       },
-      splitLine: { show: true, lineStyle: { color: isDark ? "#39435c" : "#cbd5e1", width: 0.8 } },
+      splitLine: { show: true, lineStyle: { color: isDark ? "#27272c" : "#e4e4e7", width: 0.8 } },
     };
   };
   if (Array.isArray(output.calendar)) output.calendar = output.calendar.map(normalizeCalendar);
@@ -597,16 +725,59 @@ function simplifyForThumb(
       const type = typeof s.type === "string" ? s.type : "";
 
       if (type === "scatter3D" || type === "scatterGL") {
-        // 3D/GL 密集散点在缩略卡里按 5px 原尺寸会糊成一整条色块，遮住底层系列分层；
-        // 按比例缩细点径并适度降低不透明度，保留清晰三维簇群与异常离散尾。
+        // 3D/GL 密集散点按比例缩细点径并适度降低不透明度，在 210px 满幅画布上保留清晰三维簇群
         if (typeof s.symbolSize === "number" && Number.isFinite(s.symbolSize)) {
-          s.symbolSize = Math.max(1.8, Math.min(2.6, Number((s.symbolSize * 0.45).toFixed(2))));
+          s.symbolSize = Math.max(2.2, Math.min(3.2, Number((s.symbolSize * 0.55).toFixed(2))));
         } else if (s.symbolSize === undefined) {
-          s.symbolSize = 2.2;
+          s.symbolSize = 2.6;
         }
         const itemStyle = asRecord(s.itemStyle);
-        if (itemStyle && typeof itemStyle.opacity === "number" && itemStyle.opacity > 0.72) {
-          s.itemStyle = { ...itemStyle, opacity: 0.72 };
+        if (itemStyle && typeof itemStyle.opacity === "number" && itemStyle.opacity > 0.74) {
+          s.itemStyle = { ...itemStyle, opacity: 0.74 };
+        }
+      } else if (type === "scatter" || type === "effectScatter") {
+        // 2D 散点按统一微缩比例（0.6x，限制 3–8px），避免大点在缩略图中糊成一团
+        const clampScatterSize = (n: number) => Math.max(3, Math.min(8, Number((n * 0.6).toFixed(2))));
+        if (typeof s.symbolSize === "number" && Number.isFinite(s.symbolSize)) {
+          s.symbolSize = clampScatterSize(s.symbolSize);
+        } else if (Array.isArray(s.symbolSize)) {
+          s.symbolSize = s.symbolSize.map((v) =>
+            typeof v === "number" && Number.isFinite(v) ? clampScatterSize(v) : v,
+          );
+        } else if (s.symbolSize === undefined) {
+          s.symbolSize = 6;
+        }
+      } else if (type === "line") {
+        // 折线图收细节点半径（<=4）与线宽（<=2.0），保持全宽缩略图利落精密
+        if (typeof s.symbolSize === "number" && Number.isFinite(s.symbolSize)) {
+          s.symbolSize = Math.min(s.symbolSize, 4);
+        } else if (s.symbolSize === undefined && s.showSymbol !== false) {
+          s.symbolSize = 4;
+        }
+        const lineStyle = asRecord(s.lineStyle);
+        if (lineStyle && typeof lineStyle.width === "number" && lineStyle.width > 2.0) {
+          s.lineStyle = { ...lineStyle, width: 2.0 };
+        }
+      } else if (type === "heatmap") {
+        // 1. 抑制热力图悬停阴影外溢（shadowBlur: 0），防止悬停边缘单元格时在矩阵外凸出黑块；
+        // 2. 暗色模式下将白色/浅灰单元格描边重映射为 #141417，避免在曜石画布上拉出刺眼白网格。
+        const emphasis = asRecord(s.emphasis) ?? {};
+        const empItemStyle = asRecord(emphasis.itemStyle) ?? {};
+        const nextEmpItemStyle: Record<string, unknown> = {
+          ...empItemStyle,
+          shadowBlur: 0,
+          shadowColor: "transparent",
+        };
+        if (isDark && isVeryDarkColor(nextEmpItemStyle.borderColor)) {
+          nextEmpItemStyle.borderColor = "#e4e4e7";
+        }
+        s.emphasis = {
+          ...emphasis,
+          itemStyle: nextEmpItemStyle,
+        };
+        const itemStyle = asRecord(s.itemStyle);
+        if (isDark && itemStyle && isLightBorderColor(itemStyle.borderColor)) {
+          s.itemStyle = { ...itemStyle, borderColor: "#141417" };
         }
       } else if (type === "treemap") {
         s.top = 4;
@@ -618,24 +789,53 @@ function simplifyForThumb(
         s.upperLabel = { show: false };
         const label = asRecord(s.label);
         if (label && label.show !== false) {
-          // 缩略卡内隐藏狭窄色块的截断碎片文字（如 "华..."、"72."），悬停/全图可读完整标签
-          s.label = { ...label, show: false, fontSize: 8, overflow: "truncate" };
+          // 全宽 210px 缩略画布保留简洁类目名，并通过 labelLayout 自动隐藏窄小碎块文字
+          s.label = {
+            ...label,
+            show: true,
+            fontSize: 9,
+            overflow: "truncate",
+            formatter: "{b}",
+          };
+          s.labelLayout = (params: { rect?: { width: number; height: number } }) =>
+            params.rect && (params.rect.width < 46 || params.rect.height < 22)
+              ? { fontSize: 0 }
+              : { hideOverlap: true };
         }
+        const borderCol = isDark ? "#141417" : "#ffffff";
         const itemStyle = asRecord(s.itemStyle) ?? {};
         s.itemStyle = {
           ...itemStyle,
-          borderColor: isDark ? "#1c2433" : "#fbfaf5",
+          borderColor: borderCol,
           borderWidth: 1,
           gapWidth: 1,
         };
+        // levels[].itemStyle.borderColor/strokeColor 优先级高于顶层 itemStyle，暗色下必须同步覆写，
+        // 避免 treemap 底层残留刺眼的纯白边框盒。
+        if (Array.isArray(s.levels)) {
+          s.levels = s.levels.map((lvl) => {
+            const rec = asRecord(lvl);
+            if (!rec) return lvl;
+            const lvlStyle = asRecord(rec.itemStyle);
+            if (!lvlStyle) return rec;
+            const nextStyle: Record<string, unknown> = {
+              ...lvlStyle,
+              borderColor: borderCol,
+            };
+            if (typeof lvlStyle.strokeColor === "string") {
+              nextStyle.strokeColor = borderCol;
+            }
+            return { ...rec, itemStyle: nextStyle };
+          });
+        }
       } else if (type === "funnel") {
-        s.top = 6;
-        s.bottom = 6;
-        s.left = 8;
-        s.right = 8;
+        s.top = 8;
+        s.bottom = 8;
+        s.left = 14;
+        s.right = 14;
         const label = asRecord(s.label);
         if (!label || label.show !== false) {
-          s.label = { ...(label ?? {}), fontSize: 8, color: textColor };
+          s.label = { ...(label ?? {}), fontSize: 9, color: textColor };
         }
       } else if (type === "sankey") {
         s.top = 6;
@@ -652,14 +852,14 @@ function simplifyForThumb(
         const title = asRecord(s.title) ?? {};
         s.title = {
           ...title,
-          fontSize: isMulti ? 6.5 : 7,
+          fontSize: isMulti ? 8 : 9,
           offsetCenter: isMulti ? [0, "96%"] : [0, "74%"],
           color: textColor,
         };
         const detail = asRecord(s.detail) ?? {};
         s.detail = {
           ...detail,
-          fontSize: isMulti ? 8 : 10,
+          fontSize: isMulti ? 10 : 12,
           offsetCenter: isMulti ? [0, "6%"] : [0, "18%"],
         };
         s.axisLabel = { show: false };
@@ -672,7 +872,7 @@ function simplifyForThumb(
           lineStyle: {
             ...lineStyle,
             width: Math.min(typeof lineStyle.width === "number" ? lineStyle.width : 8, isMulti ? 4.5 : 6),
-            color: [[1, isDark ? "#2e3545" : "#e6ebf8"]],
+            color: [[1, isDark ? "#27272c" : "#eceef1"]],
           },
         };
         const progress = asRecord(s.progress);
@@ -684,9 +884,10 @@ function simplifyForThumb(
         }
       } else if (type === "sunburst") {
         s.center = ["50%", "50%"];
-        s.radius = ["10%", "88%"];
+        s.radius = ["12%", "88%"];
         s.label = { ...(asRecord(s.label) ?? {}), show: false };
       } else if (type === "pie" && pieCount === 1) {
+        const origCenter = Array.isArray(s.center) ? [...s.center] : undefined;
         s.center = ["50%", "50%"];
         const hasInner =
           Array.isArray(s.radius) &&
@@ -694,13 +895,32 @@ function simplifyForThumb(
           !(typeof s.radius[0] === "number"
             ? s.radius[0] === 0
             : typeof s.radius[0] === "string" && parseFloat(s.radius[0]) === 0);
-        s.radius = hasInner ? ["42%", "78%"] : "76%";
-        // 缩略卡内隐藏外部引线文字，避免 "西南 11.0..." 截断；悬停 tooltip 仍可读精确值
-        s.label = { show: false };
+        s.radius = hasInner ? ["48%", "82%"] : "80%";
+        // 环形图若使用居中 KPI 标签则保留紧凑样式；外部引线标签在缩略图中隐藏防截断
+        const pieLabel = asRecord(s.label);
+        if (hasInner && pieLabel?.position === "center" && pieLabel.show !== false) {
+          s.label = { ...pieLabel, fontSize: 11, color: textColor };
+        } else {
+          s.label = { show: false };
+        }
         s.labelLine = { show: false };
         const itemStyle = asRecord(s.itemStyle);
         if (isDark && itemStyle && typeof itemStyle.borderColor === "string" && /^#fff(?:fff)?$/i.test(itemStyle.borderColor.trim())) {
-          s.itemStyle = { ...itemStyle, borderColor: "#1c2433" };
+          s.itemStyle = { ...itemStyle, borderColor: "#141417" };
+        }
+        // 若环形图通过 graphic 在环心绘制 KPI 文本，同步居中到 ["50%", "50%"] 避免偏移
+        if (hasInner && output.graphic && origCenter) {
+          const recenterGraphic = (entry: unknown): unknown => {
+            const rec = asRecord(entry);
+            if (!rec) return entry;
+            if (rec.left === origCenter[0] || rec.left === "center") {
+              return { ...rec, left: "center", top: "middle" };
+            }
+            return rec;
+          };
+          output.graphic = Array.isArray(output.graphic)
+            ? output.graphic.map(recenterGraphic)
+            : recenterGraphic(output.graphic);
         }
       }
 

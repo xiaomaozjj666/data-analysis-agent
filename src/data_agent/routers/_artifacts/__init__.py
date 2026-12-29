@@ -41,9 +41,11 @@ from .inject import (
     _inject_modebar_i18n,
 )
 from .repair import (
+    _GL_REFRESH_FIX_V2_MARKER,
     _LEGACY_PLOTLY_THEME_KEYS,
     _PREVIEW_TEXT_CANDIDATES,
     _read_utf8_robust,
+    _repair_legacy_gl_refresh_script,
     _repair_legacy_plotly_theme_keys,
     _repair_unterminated_plotly_script,
 )
@@ -54,6 +56,7 @@ __all__ = [
     "_ECHARTS_GL_TAG_PATTERN",
     "_ECHARTS_TAG_PATTERN",
     "_GL_REFRESH_FIX_MARKER",
+    "_GL_REFRESH_FIX_V2_MARKER",
     "_LEGACY_PLOTLY_THEME_KEYS",
     "_LEGEND_ANCHOR_FIX_MARKER",
     "_LEGEND_ANCHOR_FIX_SCRIPT",
@@ -80,6 +83,7 @@ __all__ = [
     "_put_prepared_preview",
     "_read_bundle_cached",
     "_read_utf8_robust",
+    "_repair_legacy_gl_refresh_script",
     "_repair_legacy_plotly_theme_keys",
     "_repair_unterminated_plotly_script",
 ]

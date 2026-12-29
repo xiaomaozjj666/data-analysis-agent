@@ -58,11 +58,11 @@
   border-color: var(--accent-fg);
 }
 
-/* Dark mode adjustments */
+/* Dark mode adjustments: pure monochrome obsidian sheen, zero AI purple-cyan glow */
 [data-theme="dark"] .spotlight-card-overlay {
   background: radial-gradient(
     var(--spotlight-radius, 250px) circle at var(--spotlight-x, -9999px) var(--spotlight-y, -9999px),
-    rgba(185, 186, 232, 0.15),
+    rgba(255, 255, 255, 0.06),
     transparent 100%
   );
 }

@@ -25,6 +25,7 @@ from .._helpers import _human_column_label, _scatter_structure
 from .._limits import _SCATTER_MATRIX_MAX_DIMENSIONS
 from .._plotly_render import (
     _CHART_COLORS,
+    _CONTINUOUS_SCALE_3D,
     _density_view_for,
     _plotly_webgl_if_large,
     _refine_scatter_3d,
@@ -169,7 +170,15 @@ def _scatter_figure(spec: Any, common: dict[str, Any]) -> go.Figure:
 def _scatter_3d_figure(spec: Any, common: dict[str, Any]) -> go.Figure:
     if not spec.x or not spec.y or not spec.z:
         raise ValueError("scatter_3d 需要 x、y、z。")
-    fig = px.scatter_3d(**common, x=spec.x, y=spec.y, z=spec.z, color=spec.color, size=spec.size)
+    fig = px.scatter_3d(
+        **common,
+        x=spec.x,
+        y=spec.y,
+        z=spec.z,
+        color=spec.color,
+        size=spec.size,
+        color_continuous_scale=_CONTINUOUS_SCALE_3D,
+    )
     _refine_scatter_3d(fig, rows=len(spec.df))
     return fig
 
@@ -337,9 +346,9 @@ def apply_scale_and_overlays(fig: go.Figure, spec: Any) -> tuple[go.Figure, dict
 def apply_base_layout(fig: go.Figure, spec: Any, scale_details: dict[str, Any]) -> None:
     """统一底版布局（字体、页边距、图例、坐标轴网格）。"""
     fig.update_layout(
-        font={"family": "IBM Plex Sans, Noto Sans SC, sans-serif", "color": "#102a2a"},
-        paper_bgcolor="#fbfaf5",
-        plot_bgcolor="#fbfaf5",
+        font={"family": "Inter, IBM Plex Sans, Noto Sans SC, sans-serif", "color": "#18181b"},
+        paper_bgcolor="#ffffff",
+        plot_bgcolor="#ffffff",
         colorway=_CHART_COLORS,
         margin=(
             # 3D 场景本身是正方形；通用页边距会在四周留下大片空白。
@@ -358,7 +367,7 @@ def apply_base_layout(fig: go.Figure, spec: Any, scale_details: dict[str, Any]) 
                 "b": 120,
             }
         ),
-        hoverlabel={"bgcolor": "#102a2a", "font_color": "white"},
+        hoverlabel={"bgcolor": "#18181b", "font_color": "#ffffff"},
         # 标题按**容器**顶边定位并下压 _PLOTLY_TITLE_TOP：默认的 y=auto 把标题放在
         # 上边距正中，与右上角 modebar（约 0~30px）同一高度，窄预览里长标题直接
         # 压在 modebar 图标上（实测重叠根因）。字号 18 让 600px 宽也放得下一行。
@@ -369,7 +378,7 @@ def apply_base_layout(fig: go.Figure, spec: Any, scale_details: dict[str, Any]) 
             "yref": "container",
             "yanchor": "top",
             "pad": {"t": _PLOTLY_TITLE_TOP},
-            "font": {"size": 18, "color": "#102a2a"},
+            "font": {"size": 18, "color": "#18181b"},
         },
         legend={
             # 图例放绘图区下方居中横向排布：竖排图例（含绘图区内
@@ -385,8 +394,8 @@ def apply_base_layout(fig: go.Figure, spec: Any, scale_details: dict[str, Any]) 
             "y": 0.01,
             "yref": "container",
             "yanchor": "bottom",
-            "bgcolor": "rgba(255,255,255,0.82)",
-            "bordercolor": "#D9E1DE",
+            "bgcolor": "rgba(255,255,255,0.88)",
+            "bordercolor": "#e4e4e7",
             "borderwidth": 1,
             "font": {"size": 12},
         },
@@ -394,18 +403,18 @@ def apply_base_layout(fig: go.Figure, spec: Any, scale_details: dict[str, Any]) 
     )
     fig.update_xaxes(
         showgrid=True,
-        gridcolor="#E5ECE9",
-        zerolinecolor="#C9D5D1",
-        linecolor="#BFCBC7",
+        gridcolor="#eceef1",
+        zerolinecolor="#d4d4d8",
+        linecolor="#d4d4d8",
         tickfont={"size": 12},
         title_font={"size": 14},
         automargin=True,
     )
     fig.update_yaxes(
         showgrid=True,
-        gridcolor="#E5ECE9",
-        zerolinecolor="#C9D5D1",
-        linecolor="#BFCBC7",
+        gridcolor="#eceef1",
+        zerolinecolor="#d4d4d8",
+        linecolor="#d4d4d8",
         tickfont={"size": 12},
         title_font={"size": 14},
         automargin=True,

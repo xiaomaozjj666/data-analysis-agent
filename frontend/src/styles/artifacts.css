@@ -7,31 +7,35 @@
 .artifact-section-label small { color: var(--fg-subtle); font-size: var(--text-xs); }
 .chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 
-/* 图表卡片：垂直布局（缩略图 → 信息 → 操作），checkbox 与引擎徽章浮于缩略图上方 */
-/* SpotlightCard 包裹 chart-card 提供聚光灯 + 3D tilt 效果；
-   保留 chart-card 本身的内容样式，外层 spotlight-card 负责交互动效。 */
-.chart-card-spotlight { border-radius: var(--radius-lg); }
+/* 图表卡片：紧凑顶栏（序号 + 引擎胶囊 + 勾选框）→ 全幅画布缩略图 → 信息 → 操作。
+   SpotlightCard 禁用 3D tilt 与 hover 缩放（零形变、零命中抖动），仅保留柔和光晕与边框高亮。 */
+.chart-card-spotlight { border-radius: var(--radius-lg); will-change: auto; }
+.chart-card-spotlight:hover { box-shadow: var(--shadow-md); }
 .chart-card-spotlight .spotlight-card-content { display: flex; flex-direction: column; height: 100%; }
-.chart-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: hidden; background: var(--canvas-default); border: 1px solid var(--border-default); border-radius: var(--radius-lg); transition: border-color var(--duration) var(--ease-out); animation: chart-card-in 0.4s var(--ease-out) both; }
+.chart-card { display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 14px; overflow: hidden; background: var(--canvas-default); border: 1px solid var(--border-default); border-radius: var(--radius-lg); transition: border-color var(--duration) var(--ease-out); animation: chart-card-in 0.35s var(--ease-out) backwards; }
 .chart-card:hover { border-color: var(--accent-fg); }
 
-/* 图表卡片交错入场动画 */
+/* 图表卡片交错入场动画：落定后 transform: none，保证 1px SVG/WebGL 线与坐标命中零模糊 */
 @keyframes chart-card-in {
-  from { opacity: 0; transform: translateY(12px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
 }
 
-/* 缩略图容器：固定高度，点击触发预览；背景使用 subtle 底色避免透明 PNG 视觉割裂 */
-.chart-thumbnail { position: relative; height: 168px; display: flex; align-items: center; justify-content: center; background: var(--canvas-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); overflow: hidden; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
-.chart-thumbnail:hover { border-color: var(--accent-fg); box-shadow: var(--shadow-sm); }
-/* 缩略图四周留 8px 呼吸边距并加圆角：Plotly 导出的 PNG 是白底，
-   在深色主题下也像一张"嵌入的图表卡片"而非突兀白块 */
-.chart-thumbnail img { max-width: calc(100% - 8px); max-height: calc(100% - 8px); object-fit: contain; border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); transition: transform var(--duration) var(--ease-out); }
-.chart-thumbnail:hover img { transform: scale(1.05); }
+/* 卡片顶部元信息栏：序号 + 引擎胶囊在左，勾选框在右，绝不悬浮遮挡或骑跨画布边框 */
+.chart-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; }
+.chart-card-meta { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+
+/* 缩略图容器：全宽 210px 满幅画布，与 tokens.css 纯白/曜石黑无缝衔接，点击触发完整交互预览 */
+.chart-thumbnail { position: relative; width: 100%; height: 210px; padding: 0; display: flex; align-items: center; justify-content: center; background: #ffffff; border: 1px solid var(--border-default); border-radius: var(--radius-md); overflow: hidden; cursor: pointer; transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
+[data-theme="dark"] .chart-thumbnail { background: #141417; }
+.chart-thumbnail:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+/* 静态 PNG 缩略图回退：居中留少许呼吸边距并完整展示 */
+.chart-thumbnail img { max-width: 100%; max-height: 100%; padding: 6px; object-fit: contain; border-radius: 4px; transition: transform var(--duration) var(--ease-out); }
+.chart-thumbnail:hover img { transform: scale(1.02); }
 
 /* 图标回退：无缩略图（ECharts 或 Plotly 渲染失败）时展示类型图标。
    淡网格底纹模拟"图纸"，图标 + 提示小字居中，消除空旷的"未加载"感。 */
-.chart-icon { position: relative; height: 168px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--canvas-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); color: var(--accent-fg); cursor: pointer; overflow: hidden; transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
+.chart-icon { position: relative; width: 100%; height: 210px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--canvas-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); color: var(--accent-fg); cursor: pointer; overflow: hidden; transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
 .chart-icon::before {
   content: "";
   position: absolute;
@@ -48,28 +52,24 @@
 .chart-icon:hover { border-color: var(--accent-fg); background: var(--accent-subtle); }
 .chart-icon:hover > small { color: var(--accent-fg); }
 
-/* ECharts 内联迷你图：与 Plotly PNG 缩略图（400×250 = 16:10）保持
-   一致的比例与外观——都是"完整图表小卡片"居中显示（height 由容器
-   确定、aspect-ratio 推出宽度，与 Plotly img 的 contain 结果一致），
-   四张卡片在产物页大小统一。失败时回退占位 */
-.echart-thumb { height: calc(100% - 8px); aspect-ratio: 16 / 10; max-width: calc(100% - 8px); border-radius: 4px; background: #fbfaf5; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); overflow: hidden; }
+/* ECharts 内联迷你图：铺满 .chart-thumbnail 整个画布，无多余灰边；失败时回退占位 */
+.echart-thumb { width: 100%; height: 100%; background: #ffffff; overflow: hidden; }
 .echart-thumb svg,
 .echart-thumb canvas { display: block; width: 100%; height: 100%; border-radius: 4px; }
 .echart-thumb-fallback { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--accent-fg); background: var(--canvas-subtle); border-radius: 4px; }
 .echart-thumb-fallback small { color: var(--fg-subtle); font-size: var(--text-xs); font-weight: 500; letter-spacing: 0.02em; }
 
-/* Plotly 交互迷你图：与 ECharts 迷你图同尺寸同画布风格（画布底色由
+/* Plotly 交互迷你图：与 ECharts 迷你图同尺寸满幅铺开（画布底色由
    plotly layout 的 paper_bgcolor 决定并随主题切换），悬停由侧翼浮窗呈现，
-   同时抑制缩略图内原生 SVG .hoverlayer（避免箱线图/小提琴图爆出 6-7 个
-   旋转黑框遮挡迷你画布）；全尺寸在线查看弹窗位于独立 iframe 不受影响。 */
-.plotly-thumb { height: calc(100% - 8px); aspect-ratio: 16 / 10; max-width: calc(100% - 8px); border-radius: 4px; background: #fbfaf5; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); overflow: hidden; }
+   同时抑制缩略图内原生 SVG .hoverlayer 与 3D .hovertext；全尺寸在线查看弹窗不受影响。 */
+.plotly-thumb { width: 100%; height: 100%; background: #ffffff; overflow: hidden; }
 .plotly-thumb .plotly-graph-div { width: 100% !important; height: 100% !important; }
 .plotly-thumb .hoverlayer { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
 .plotly-thumb .hovertext { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
 .plotly-thumb .sankey text { text-shadow: none !important; }
-[data-theme="dark"] .plotly-thumb { background: var(--canvas-subtle); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+[data-theme="dark"] .plotly-thumb { background: #141417; }
 
-/* Plotly 缩略图零遮挡侧翼提示卡（通过 Portal 挂载到 body，样式与 ECharts 缩略图浮窗保持一致） */
+/* Plotly 缩略图零遮挡侧翼提示卡（通过 Portal 挂载到 body，与 tokens.css 精密单色体系一致） */
 .plotly-thumb-tooltip {
   position: fixed;
   z-index: 9999;
@@ -77,20 +77,20 @@
   min-width: 112px;
   padding: 5px 8px;
   border-radius: 6px;
-  border: 1px solid #d8dce3;
+  border: 1px solid var(--border-default);
   background: #ffffff;
-  color: #333a45;
+  color: #18181b;
   font-size: 11px;
   line-height: 1.38;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.10);
   pointer-events: none;
   box-sizing: border-box;
 }
 [data-theme="dark"] .plotly-thumb-tooltip {
-  background: #232b3a;
-  border-color: #3a4258;
-  color: #e8ebf0;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  background: #18181c;
+  border-color: #27272c;
+  color: #f7f7f8;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.52);
 }
 .plotly-thumb-tooltip-head {
   display: flex;
@@ -113,13 +113,13 @@
 .plotly-thumb-tooltip-sub {
   margin-top: 1px;
   font-size: 10px;
-  color: #5c6472;
+  color: #52525b;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 [data-theme="dark"] .plotly-thumb-tooltip-sub {
-  color: #9ca8bd;
+  color: #a1a1aa;
 }
 .plotly-thumb-tooltip-rows {
   display: flex;
@@ -134,12 +134,12 @@
   gap: 10px;
 }
 .plotly-thumb-tooltip-key {
-  color: #5c6472;
+  color: #52525b;
   font-size: 10px;
   flex-shrink: 0;
 }
 [data-theme="dark"] .plotly-thumb-tooltip-key {
-  color: #9ca8bd;
+  color: #a1a1aa;
 }
 .plotly-thumb-tooltip-val {
   font-weight: 600;
@@ -153,28 +153,25 @@
 /* 暗色主题：缩略图与深色 UI 融为一体。
    Plotly PNG 是白底静态图，用亮度反转 + 色相补偿转为深色画布
    （彩色数据点经 hue-rotate(180deg) 基本还原）；ECharts 迷你图的
-   画布与文字色由组件按主题渲染，容器背景跟随主题即可。 */
+   画布与文字色由组件按主题渲染，容器背景同步为曜石画布 #141417。 */
 [data-theme="dark"] .chart-thumbnail img { filter: invert(0.92) hue-rotate(180deg); }
-[data-theme="dark"] .echart-thumb { background: var(--canvas-subtle); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+[data-theme="dark"] .echart-thumb { background: #141417; }
 
-/* 引擎徽章：浮于缩略图左上角，区分 Plotly / ECharts */
-.engine-badge { position: absolute; top: 8px; left: 8px; z-index: 2; padding: 2px 8px; background: rgba(255, 255, 255, 0.92); border: 1px solid var(--border-default); border-radius: var(--radius-sm); color: var(--accent-fg); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.02em; backdrop-filter: blur(4px); pointer-events: none; }
-/* 暗色下徽章底色压到近黑：原 rgba(28,36,51,.92) 上品牌色小字只有 4.44:1，
-   差一点点不到 AA（11px 属小字，需 4.5:1）；底色压深后升到 5.2:1。 */
-[data-theme="dark"] .engine-badge { background: rgba(19, 20, 21, 0.92); }
+/* 引擎胶囊：位于 .chart-card-head 顶栏内，克制简洁且严格通过 WCAG AA */
+.engine-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; background: var(--canvas-subtle); border: 1px solid var(--border-default); border-radius: var(--radius-sm); color: var(--fg-muted); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.02em; line-height: 1; }
 
-/* 批量选择 checkbox：浮于缩略图右上角 */
-.chart-card-checkbox { position: absolute; top: 8px; right: 8px; z-index: 2; width: 16px; height: 16px; accent-color: var(--accent-fg); cursor: pointer; }
+/* 批量选择 checkbox：位于 .chart-card-head 右侧，与顶栏居中对齐 */
+.chart-card-checkbox { flex-shrink: 0; width: 15px; height: 15px; margin: 0; accent-color: var(--accent-fg); cursor: pointer; }
 
-/* 卡片信息区：序号 + 标题/描述 */
+/* 卡片信息区：标题/描述（序号已上移至顶栏 .chart-card-head） */
 .chart-card-info { display: flex; gap: 8px; min-width: 0; }
-.chart-index { flex-shrink: 0; padding-top: 2px; color: var(--fg-subtle); font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 600; }
+.chart-index { flex-shrink: 0; color: var(--fg-subtle); font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.03em; line-height: 1; }
 .chart-card-text { flex: 1; min-width: 0; }
 .chart-card strong, .chart-card small { display: block; }
 /* 标题最多两行：长描述（如 Plotly 散点图的全称）不再被单行截断；
    min-height 用 em 随字号缩放，保证双行卡片与单行卡片高度一致 */
 .chart-card strong { min-height: 3.1em; font-size: var(--text-sm); line-height: 1.55; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.chart-card small { margin-top: 4px; color: var(--fg-subtle); font-size: var(--text-xs); line-height: 1.5; }
+.chart-card small { margin-top: 3px; color: var(--fg-subtle); font-size: var(--text-xs); line-height: 1.5; }
 
 .artifact-actions { display: flex; align-items: center; gap: 8px; margin-top: auto; }
 

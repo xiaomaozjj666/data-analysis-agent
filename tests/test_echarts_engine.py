@@ -580,6 +580,11 @@ def test_echarts_scatter_3d_uses_gl(workspace, sample_df):
     # 缩放距离有边界，防止缩到看不见或推进盒体内部
     vc = option["grid3D"]["viewControl"]
     assert 0 < vc["minDistance"] < vc["distance"] < vc["maxDistance"]
+    assert vc["rotateMouseButton"] == "left"
+    assert vc["rotateSensitivity"] == 2.2
+    assert vc["zoomSensitivity"] == 1.5
+    assert vc["panSensitivity"] == 1.5
+    assert vc["damping"] == 0.45
     # 3D 不支持 dataZoom 框选，工具栏不应出现死按钮
     assert "dataZoom" not in option["toolbox"]["feature"]
     assert "saveAsImage" in option["toolbox"]["feature"]
@@ -589,6 +594,9 @@ def test_echarts_scatter_3d_uses_gl(workspace, sample_df):
     # HTML 里需引入 echarts-gl bundle（本地下载或 CDN 直引）
     html = Path(result["html"]).read_text(encoding="utf-8")
     assert "echarts-gl" in html
+    assert "__appliedTheme" in html
+    assert "#141417" in html
+    assert "#27272c" in html
 
 
 def test_echarts_scatter_3d_reports_sampling_and_keeps_small_groups(tmp_path):

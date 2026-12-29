@@ -9,6 +9,8 @@ import re
 
 from data_agent.tools.builder import _PLOTLY_GL_REFRESH_SCRIPT
 
+from .repair import _repair_legacy_gl_refresh_script
+
 #: 图例修正脚本标记：新图生成时图例已是"绘图区下方居中横向排布"
 #: （orientation=h，不遮挡数据、窄容器不溢出）；历史图仍是默认右侧竖排
 #: （x=1.02）或绘图区内 overlay（会遮挡数据）。此脚本轮询等待图表就绪，
@@ -114,13 +116,14 @@ _GL_REFRESH_FIX_MARKER = "/*gl-refresh-fix*/"
 
 
 def _inject_gl_refresh_fix(html_text: str) -> str:
-    """为历史 Plotly 图表注入 scattergl 缩放修复脚本（暗色模式白带）。
+    """为历史 Plotly 图表注入或升级 scattergl 缩放修复 + 3D 拖拽流畅度脚本。
 
-    plotly.js 的 WebGL 画布（scattergl）缓存初始化时的背景色，暗色脚本
-    用 relayout 换肤后，深度缩放时绘图区会退回初始浅色（"白带"）。
-    修复脚本监听 plotly_relayout 事件，在暗色主题下对含 WebGL 轨迹的
-    图表做一次 react 重渲染。幂等（含标记跳过）；只作用于 Plotly 文档。
+    - 若文档含旧版 ``/*gl-refresh-fix*/``（无 v2 标记，误匹配 ``/gl$|3d$/i``），
+      原地升级为 v2，消除 3D 拖拽卡顿与样式篡改；
+    - 若文档不含标记且为 Plotly 文档，注入到 ``<head>`` 之后；
+    - 幂等：已含 v2 标记或非 Plotly 文档原样返回。
     """
+    html_text = _repair_legacy_gl_refresh_script(html_text)
     if _GL_REFRESH_FIX_MARKER in html_text or "plotly-graph-div" not in html_text:
         return html_text
     head_pattern = re.compile(r"<head(?:\s[^>]*)?>", flags=re.IGNORECASE)

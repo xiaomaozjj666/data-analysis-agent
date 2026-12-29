@@ -960,10 +960,15 @@ export function resolveHoverAnchorY(
 }
 
 /**
- * 与 ECharts 缩略图对齐的零遮挡侧翼定位算法：
- * 优先停靠在缩略画布右侧翼区（overlapW = 0），右侧视口不足时翻转至左侧翼区（overlapW = 0）；
- * 极窄视口两侧都放不下时优先放到画布上方或下方，确保不遮挡迷你图主体且绝不溢出视口。
+ * 与 ECharts 缩略图对齐的零遮挡、零抖动侧翼定位算法：
+ * 1. 基于静态容器位置 hostRect 与固定最坏翼宽预算（max(tipW, 200)）锁定停靠侧，
+ *    避免鼠标左右横扫不同柱条/数据点时因 tooltip 宽度变化在左右两侧剧烈翻边；
+ * 2. 纵坐标稳定居中于画布（并受视口边界约束），不追随鼠标 Y 上下跳动；
+ * 3. 窄屏两侧均不足以停靠时优先零遮挡置于画布上方或下方（同样采用固定纵预算防翻边）。
  */
+const FIXED_WING_WIDTH = 200;
+const FIXED_VERTICAL_BUDGET = 140;
+
 export function computeSideWingPosition(params: {
   hostRect: WingRect;
   tipSize: { width: number; height: number };
@@ -972,7 +977,7 @@ export function computeSideWingPosition(params: {
   gap?: number;
   margin?: number;
 }): WingTooltipPosition {
-  const { hostRect, tipSize, anchorY, viewport, gap = 10, margin = 8 } = params;
+  const { hostRect, tipSize, viewport, gap = 10, margin = 8 } = params;
   const tipW = Math.max(0, tipSize.width);
   const tipH = Math.max(0, tipSize.height);
 
@@ -982,43 +987,56 @@ export function computeSideWingPosition(params: {
     return Math.max(minY, Math.min(y, maxY));
   };
 
-  // 在侧翼中尽量对齐缩略画布垂直区间，同时绝不超出视口上下边
+  // 稳定垂直居中于缩略画布，彻底消除随指针上下抖动，同时绝不超出视口上下边
   const wingTop = (): number => {
-    const desired = anchorY - tipH / 2;
+    const centered = Math.round(hostRect.top + (hostRect.height - tipH) / 2);
     if (tipH <= hostRect.height) {
-      const clampedToHost = Math.max(hostRect.top, Math.min(desired, hostRect.bottom - tipH));
+      const clampedToHost = Math.max(hostRect.top, Math.min(centered, hostRect.bottom - tipH));
       return clampY(clampedToHost);
     }
-    return clampY(desired);
+    return clampY(centered);
   };
 
-  const canPlaceRight = hostRect.right + gap + tipW + margin <= viewport.width;
-  if (canPlaceRight) {
+  const wingBudget = Math.max(tipW, FIXED_WING_WIDTH) + gap + margin;
+  const spaceRight = viewport.width - hostRect.right;
+  const spaceLeft = hostRect.left;
+
+  if (spaceRight >= wingBudget) {
     return { left: hostRect.right + gap, top: wingTop(), placement: "right" };
   }
 
-  const canPlaceLeft = hostRect.left - gap - tipW - margin >= 0;
-  if (canPlaceLeft) {
+  if (spaceLeft >= wingBudget) {
     return { left: hostRect.left - gap - tipW, top: wingTop(), placement: "left" };
   }
 
   const centeredLeft = Math.max(
     margin,
     Math.min(
-      hostRect.left + (hostRect.width - tipW) / 2,
+      Math.round(hostRect.left + (hostRect.width - tipW) / 2),
       Math.max(margin, viewport.width - tipW - margin),
     ),
   );
-  if (hostRect.top - gap - tipH >= margin) {
+  const spaceTop = hostRect.top;
+  const spaceBottom = viewport.height - hostRect.bottom;
+  const minVerticalNeeded = tipH + gap + margin;
+  const verticalBudget = Math.max(minVerticalNeeded, FIXED_VERTICAL_BUDGET);
+
+  if (spaceTop >= verticalBudget) {
     return { left: centeredLeft, top: hostRect.top - gap - tipH, placement: "top" };
   }
-  if (hostRect.bottom + gap + tipH <= viewport.height - margin) {
+  if (spaceBottom >= verticalBudget) {
+    return { left: centeredLeft, top: hostRect.bottom + gap, placement: "bottom" };
+  }
+  if (spaceTop >= minVerticalNeeded) {
+    return { left: centeredLeft, top: hostRect.top - gap - tipH, placement: "top" };
+  }
+  if (spaceBottom >= minVerticalNeeded) {
     return { left: centeredLeft, top: hostRect.bottom + gap, placement: "bottom" };
   }
 
   return {
     left: centeredLeft,
-    top: clampY(anchorY - tipH / 2),
+    top: wingTop(),
     placement: "fallback",
   };
 }

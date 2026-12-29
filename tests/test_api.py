@@ -2231,6 +2231,38 @@ def test_inject_gl_refresh_fix_is_idempotent_and_scoped():
     from data_agent.tools.builder import _PLOTLY_DARK_MODE_SCRIPT
 
     assert "gl-refresh-fix" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "gl-refresh-fix-v2" in _PLOTLY_DARK_MODE_SCRIPT
+
+
+def test_repair_legacy_gl_refresh_script_upgrades_v1_3d_bug():
+    """历史 HTML 含旧版 /*gl-refresh-fix*/（误匹配 /gl$|3d$/i）时应原地升级为 v2。"""
+    from data_agent.routers.artifacts import (
+        _inject_gl_refresh_fix,
+        _repair_legacy_gl_refresh_script,
+    )
+
+    legacy_html = (
+        "<!doctype html><html><head><title>3D</title></head>"
+        "<body><div class='plotly-graph-div'></div>"
+        "<script>/*gl-refresh-fix*/\n"
+        "(function(){function hasGl(){return /gl$|3d$/i.test('scatter3d');}})();\n"
+        "</script></body></html>"
+    )
+    upgraded = _repair_legacy_gl_refresh_script(legacy_html)
+    assert "/*gl-refresh-fix-v2*/" in upgraded
+    assert "/gl$|3d$/i" not in upgraded
+    assert "has2dGl" in upgraded
+    assert "enhance3dDrag" in upgraded
+    # 幂等：二次修复与 _inject_gl_refresh_fix 均不再修改
+    assert _repair_legacy_gl_refresh_script(upgraded) == upgraded
+    assert _inject_gl_refresh_fix(legacy_html) == upgraded
+    assert _inject_gl_refresh_fix(upgraded) == upgraded
+
+    # 不含旧标记的普通文档与非 script 片段原样返回
+    plain = "<html><head></head><body><div class='plotly-graph-div'></div></body></html>"
+    assert _repair_legacy_gl_refresh_script(plain) == plain
+    bare_marker = "<div>/*gl-refresh-fix*/</div>"
+    assert _repair_legacy_gl_refresh_script(bare_marker) == bare_marker
 
 
 def test_inject_modebar_i18n_is_idempotent_and_scoped():

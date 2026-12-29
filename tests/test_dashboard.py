@@ -302,7 +302,7 @@ def test_build_dashboard_html_with_plotly_and_3d_charts(tmp_path, dirty_df):
     # ECharts 3D 图（触发 echarts-gl bundle + 宽图）
     (ws.artifacts_dir / "chart_3d.html").write_text("<html></html>", encoding="utf-8")
     (ws.artifacts_dir / "chart_3d.echarts.json").write_text(
-        json.dumps({"series": [{"type": "scatter3D", "data": [[1, 2, 3]]}], "grid": [{}] * 5}),
+        json.dumps({"series": [{"type": "scatter3D", "data": [[1, 2, 3]]}], "grid": [{}] * 5, "grid3D": {}}),
         encoding="utf-8",
     )
     ws.register_artifact(ws.artifacts_dir / "chart_3d.html", "visualization", "3D 散点")
@@ -334,3 +334,7 @@ def test_build_dashboard_html_with_plotly_and_3d_charts(tmp_path, dirty_df):
     assert "l.legend.orientation='h'" in html
     # modebar 按钮提示中文本地化（plotly 自带 locale 不含 zh-CN）
     assert "下载为 PNG 图片" in html
+    # 仪表盘同步包含 3D 拖拽优化脚本与 tokens.css 曜石黑表面色
+    assert "/*gl-refresh-fix-v2*/" in html
+    assert "#141417" in html
+    assert "#09090b" in html

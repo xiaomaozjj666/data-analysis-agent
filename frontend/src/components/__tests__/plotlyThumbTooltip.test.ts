@@ -618,6 +618,30 @@ describe("plotlyThumbTooltip.computeSideWingPosition & resolveHoverAnchorY", () 
     expect(tinyPos.top).toBeGreaterThanOrEqual(8);
   });
 
+  it("locks docking side by fixed wing budget (>=200px) and stabilizes vertical position against cursor Y jitter", () => {
+    // 右列卡片右侧仅剩 210px（< 200 + 10 + 8 = 218px），左侧充裕：
+    // 即使 tipW 从 150 变到 196、anchorY 从顶边扫到底边，始终锁定在左侧翼区且 top 完全不动！
+    const rightColHost: WingRect = { left: 1120, right: 1710, top: 220, bottom: 430, width: 590, height: 210 };
+    const posA = computeSideWingPosition({
+      hostRect: rightColHost,
+      tipSize: { width: 150, height: 74 },
+      anchorY: 230,
+      viewport: { width: 1920, height: 1080 },
+    });
+    const posB = computeSideWingPosition({
+      hostRect: rightColHost,
+      tipSize: { width: 196, height: 74 },
+      anchorY: 420,
+      viewport: { width: 1920, height: 1080 },
+    });
+    expect(posA.placement).toBe("left");
+    expect(posB.placement).toBe("left");
+    expect(posA.top).toBe(288); // 220 + (210 - 74) / 2
+    expect(posB.top).toBe(288);
+    expect(horizontalOverlap(posA.left, posA.left + 150, rightColHost.left, rightColHost.right)).toBe(0);
+    expect(horizontalOverlap(posB.left, posB.left + 196, rightColHost.left, rightColHost.right)).toBe(0);
+  });
+
   it("resolves anchorY from event.clientY, 3D bbox midpoint, yPixel, or hostRect midpoint", () => {
     expect(resolveHoverAnchorY({ event: { clientY: 245 } }, hostCenter)).toBe(245);
     expect(resolveHoverAnchorY({ event: null, points: [{ bbox: { y0: 220, y1: 260 } }] }, hostCenter)).toBe(240);

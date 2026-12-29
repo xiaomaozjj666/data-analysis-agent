@@ -55,7 +55,15 @@ describe("移动端响应式与布局防回归契约", () => {
   });
 
   it("ECharts 缩略图容器裁切圆角并同时约束 SVG 与 WebGL canvas，Plotly 缩略图同时抑制 2D .hoverlayer 与 3D .hovertext", () => {
-    expect(artifactsCss).toMatch(/\.echart-thumb\s*\{[^}]*overflow:\s*hidden;/);
+    expect(artifactsCss).toMatch(/\.echart-thumb\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/);
+    expect(artifactsCss).toMatch(/\.chart-thumbnail\s*\{[^}]*height:\s*210px;[^}]*background:\s*#ffffff;/);
+    expect(artifactsCss).toMatch(/\[data-theme="dark"\]\s+\.chart-thumbnail\s*\{\s*background:\s*#141417;\s*\}/);
+    expect(artifactsCss).not.toMatch(/#fbfaf5|#1c2433/i);
+    expect(artifactsCss).toMatch(/\.chart-card\s*\{[^}]*animation:\s*chart-card-in\s+0\.35s\s+var\(--ease-out\)\s+backwards;/);
+    expect(artifactsCss).toMatch(/\.chart-card-head\s*\{[^}]*display:\s*flex;/);
+    expect(artifactsCss).not.toMatch(/\.engine-badge\s*\{[^}]*position:\s*absolute;/);
+    expect(artifactsCss).not.toMatch(/\.chart-card-checkbox\s*\{[^}]*position:\s*absolute;/);
     expect(artifactsCss).toMatch(/\.echart-thumb\s+canvas\s*\{[^}]*border-radius:\s*4px;/);
     expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*visibility:\s*hidden\s*!important;/);
   });
