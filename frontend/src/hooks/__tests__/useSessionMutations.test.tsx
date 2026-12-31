@@ -272,7 +272,9 @@ describe("useSessionMutations 删除会话", () => {
       await result.current.deleteSession(historyItem("s1"));
     });
 
-    expect(useErrorStore.getState().error).toBe("删除会话失败：<html>Bad Gateway</html>");
+    expect(useErrorStore.getState().error).toBe(
+      "删除会话失败：服务网关暂时不可用（502），后端可能正在重启或更新，请稍后重试。",
+    );
     expect(fetchHistory).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });

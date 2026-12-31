@@ -32,6 +32,7 @@ import socket
 import stat
 import tempfile
 import threading
+import time
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -58,7 +59,14 @@ MAX_REDIRECT_HOPS = 5
 DOWNLOAD_CHUNK_SIZE = 65_536
 
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-HTTP_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+HTTP_TIMEOUT = httpx.Timeout(connect=15.0, read=60.0, write=10.0, pool=10.0)
+DOWNLOAD_MAX_RETRIES = 2
+DOWNLOAD_RETRY_BACKOFF_SECONDS = 1.5
+
+
+class _RetryableDownloadError(RuntimeError):
+    """远端网关/限流等可重试 HTTP 状态（429/502/503/504）。"""
 
 _SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,80}$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -228,7 +236,10 @@ def _download_with_validated_redirects(
                 current_url = urllib.parse.urljoin(current_url, location)
                 continue
             if response.status_code != 200:
-                raise RuntimeError(f"Unexpected HTTP {response.status_code} for {current_url}")
+                msg = f"Unexpected HTTP {response.status_code} for {current_url}"
+                if response.status_code in RETRYABLE_HTTP_STATUSES:
+                    raise _RetryableDownloadError(msg)
+                raise RuntimeError(msg)
             content_length = response.headers.get("content-length")
             if content_length is not None:
                 try:
@@ -247,6 +258,92 @@ def _download_with_validated_redirects(
                     hasher.update(chunk)
             return total
     raise ValueError(f"Too many HTTP redirects (max {MAX_REDIRECT_HOPS})")
+
+
+def _download_bytes_with_retries(
+    url: str,
+    *,
+    max_bytes: int,
+    client: httpx.Client,
+    max_retries: int = DOWNLOAD_MAX_RETRIES,
+    backoff_seconds: float = DOWNLOAD_RETRY_BACKOFF_SECONDS,
+) -> bytes:
+    """下载小体量文本/清单，遇瞬时超时/连接波动/502-504/429 自动退避重试。"""
+    attempts = max(0, max_retries) + 1
+    for attempt in range(attempts):
+        buf = io.BytesIO()
+        try:
+            _download_with_validated_redirects(
+                url,
+                max_bytes=max_bytes,
+                sink=buf,
+                client=client,
+            )
+            return buf.getvalue()
+        except (
+            _RetryableDownloadError,
+            httpx.TimeoutException,
+            httpx.NetworkError,
+            httpx.RemoteProtocolError,
+        ) as exc:
+            if attempt + 1 >= attempts:
+                raise
+            delay = max(0.0, backoff_seconds) * (2**attempt)
+            logger.warning(
+                "Transient demo manifest download error (%s), retry %d/%d in %.1fs",
+                exc,
+                attempt + 1,
+                attempts - 1,
+                delay,
+            )
+            if delay > 0:
+                time.sleep(delay)
+    raise RuntimeError("Demo manifest download failed")  # pragma: no cover
+
+
+def _download_file_with_retries(
+    url: str,
+    *,
+    max_bytes: int,
+    dest_path: Path,
+    client: httpx.Client,
+    max_retries: int = DOWNLOAD_MAX_RETRIES,
+    backoff_seconds: float = DOWNLOAD_RETRY_BACKOFF_SECONDS,
+) -> tuple[int, str]:
+    """流式下载归档到临时文件并计算 SHA-256；瞬时网络/网关错误自动重置文件并重试。"""
+    attempts = max(0, max_retries) + 1
+    for attempt in range(attempts):
+        hasher = hashlib.sha256()
+        try:
+            with dest_path.open("wb") as sink:
+                downloaded = _download_with_validated_redirects(
+                    url,
+                    max_bytes=max_bytes,
+                    sink=sink,
+                    client=client,
+                    hasher=hasher,
+                )
+            return downloaded, hasher.hexdigest().lower()
+        except (
+            _RetryableDownloadError,
+            httpx.TimeoutException,
+            httpx.NetworkError,
+            httpx.RemoteProtocolError,
+        ) as exc:
+            if attempt + 1 >= attempts:
+                raise
+            delay = max(0.0, backoff_seconds) * (2**attempt)
+            logger.warning(
+                "Transient demo bundle download error for %s (%s), retry %d/%d in %.1fs",
+                dest_path.name,
+                exc,
+                attempt + 1,
+                attempts - 1,
+                delay,
+            )
+            if delay > 0:
+                time.sleep(delay)
+    raise RuntimeError("Demo bundle download failed")  # pragma: no cover
 
 
 def _parse_manifest(raw_bytes: bytes) -> list[Any]:
@@ -417,51 +514,66 @@ def _install_archive(
                 expected_sha256.lower(), encoding="utf-8"
             )
         if not replace_existing:
-            if registry.has_session(session_id) or target_dir.exists():
-                return False
-            staging_dir.rename(target_dir)
-            installed_target = True
-            record = registry.restore_from_directory(session_id)
-            if record is None:
-                raise ValueError(f"Extracted archive for '{session_id}' is not a valid session")
-            if not (target_dir / "session.json").is_file():
-                registry.persist(session_id, record)
-            installed_target = False
-            return True
-
-        # 原子替换既有 demo_* 会话：运行中则放弃替换；替换失败自动回滚备份目录。
-        with registry._lock:  # noqa: SLF001
-            existing = registry._items.get(session_id)  # noqa: SLF001
-            if existing is not None and (existing.run_lock.locked() or existing.is_running()):
-                return False
-            removed_record = registry._items.pop(session_id, None)  # noqa: SLF001
-        try:
-            if target_dir.exists():
-                target_dir.rename(backup_dir)
-                moved_backup = True
-            staging_dir.rename(target_dir)
-            installed_target = True
-            record = registry.restore_from_directory(session_id)
-            if record is None:
-                raise ValueError(f"Extracted archive for '{session_id}' is not a valid session")
-            if not (target_dir / "session.json").is_file():
-                registry.persist(session_id, record)
-            installed_target = False
-            if moved_backup:
-                shutil.rmtree(backup_dir, ignore_errors=True)
-                moved_backup = False
-            return True
-        except Exception:
-            if installed_target and target_dir.exists():
-                shutil.rmtree(target_dir, ignore_errors=True)
-                installed_target = False
-            if moved_backup and backup_dir.exists():
-                backup_dir.rename(target_dir)
-                moved_backup = False
-            if removed_record is not None:
+            with registry._get_restore_lock(session_id):  # noqa: SLF001
                 with registry._lock:  # noqa: SLF001
-                    registry._items.setdefault(session_id, removed_record)  # noqa: SLF001
-            raise
+                    if session_id in registry._items or target_dir.exists():  # noqa: SLF001
+                        return False
+                    staging_dir.rename(target_dir)
+                    installed_target = True
+                try:
+                    record = registry.restore_from_directory(session_id)
+                    if record is None:
+                        raise ValueError(
+                            f"Extracted archive for '{session_id}' is not a valid session"
+                        )
+                    if not (target_dir / "session.json").is_file():
+                        registry.persist(session_id, record)
+                    installed_target = False
+                    return True
+                except Exception:
+                    if installed_target and target_dir.exists():
+                        shutil.rmtree(target_dir, ignore_errors=True)
+                        installed_target = False
+                    raise
+
+        # 原子替换既有 demo_* 会话：持有会话级恢复锁（不阻塞其他会话），
+        # 目录交换在全局 _lock 内毫秒级完成，杜绝并发 GET 撞见空目录返回 404；
+        # 替换失败时自动在锁内回滚备份目录与原内存记录。
+        with registry._get_restore_lock(session_id):  # noqa: SLF001
+            with registry._lock:  # noqa: SLF001
+                existing = registry._items.get(session_id)  # noqa: SLF001
+                if existing is not None and (existing.run_lock.locked() or existing.is_running()):
+                    return False
+                removed_record = registry._items.pop(session_id, None)  # noqa: SLF001
+                if target_dir.exists():
+                    target_dir.rename(backup_dir)
+                    moved_backup = True
+                staging_dir.rename(target_dir)
+                installed_target = True
+            try:
+                record = registry.restore_from_directory(session_id)
+                if record is None:
+                    raise ValueError(
+                        f"Extracted archive for '{session_id}' is not a valid session"
+                    )
+                if not (target_dir / "session.json").is_file():
+                    registry.persist(session_id, record)
+                installed_target = False
+            except Exception:
+                with registry._lock:  # noqa: SLF001
+                    if installed_target and target_dir.exists():
+                        shutil.rmtree(target_dir, ignore_errors=True)
+                        installed_target = False
+                    if moved_backup and backup_dir.exists():
+                        backup_dir.rename(target_dir)
+                        moved_backup = False
+                    if removed_record is not None:
+                        registry._items.setdefault(session_id, removed_record)  # noqa: SLF001
+                raise
+        if moved_backup:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            moved_backup = False
+        return True
     finally:
         shutil.rmtree(staging_dir, ignore_errors=True)
         if installed_target:
@@ -516,6 +628,15 @@ def _seed_from_directory(
             logger.warning("Failed to seed local demo archive %s: %s", zip_path.name, exc)
             failed.append(label)
             last_error = str(exc)[:300]
+        finally:
+            _set_status(
+                enabled=True,
+                status="running",
+                seeded=seeded,
+                skipped=skipped,
+                failed=failed,
+                last_error=last_error,
+            )
     return last_error
 
 
@@ -531,20 +652,22 @@ def _seed_from_manifest(
     max_bundle_bytes: int,
     max_zip_members: int,
     max_uncompressed_bytes: int,
+    max_retries: int = DOWNLOAD_MAX_RETRIES,
+    retry_backoff_seconds: float = DOWNLOAD_RETRY_BACKOFF_SECONDS,
 ) -> str | None:
     last_error: str | None = None
     owns_client = client is None
     http_client = client or httpx.Client(follow_redirects=False, timeout=HTTP_TIMEOUT)
     try:
-        manifest_buf = io.BytesIO()
         try:
-            _download_with_validated_redirects(
+            manifest_bytes = _download_bytes_with_retries(
                 manifest_url,
                 max_bytes=max_manifest_bytes,
-                sink=manifest_buf,
                 client=http_client,
+                max_retries=max_retries,
+                backoff_seconds=retry_backoff_seconds,
             )
-            bundles = _parse_manifest(manifest_buf.getvalue())
+            bundles = _parse_manifest(manifest_bytes)
         except Exception as exc:
             logger.warning("Failed to fetch/parse demo manifest %s: %s", manifest_url, exc)
             failed.append("manifest")
@@ -582,22 +705,21 @@ def _seed_from_manifest(
                 fd, tmp_name = tempfile.mkstemp(
                     prefix=f".demo_{session_id}_", suffix=".zip", dir=registry.runs_dir
                 )
+                os.close(fd)
                 tmp_zip = Path(tmp_name)
-                hasher = hashlib.sha256()
-                with os.fdopen(fd, "wb") as sink:
-                    downloaded = _download_with_validated_redirects(
-                        bundle_url,
-                        max_bytes=max_bundle_bytes,
-                        sink=sink,
-                        client=http_client,
-                        hasher=hasher,
-                    )
+                downloaded, actual_sha256 = _download_file_with_retries(
+                    bundle_url,
+                    max_bytes=max_bundle_bytes,
+                    dest_path=tmp_zip,
+                    client=http_client,
+                    max_retries=max_retries,
+                    backoff_seconds=retry_backoff_seconds,
+                )
                 if expected_size is not None and downloaded != expected_size:
                     raise ValueError(
                         f"Downloaded size mismatch for {session_id}: "
                         f"expected {expected_size}, got {downloaded}"
                     )
-                actual_sha256 = hasher.hexdigest().lower()
                 if not hmac.compare_digest(actual_sha256, expected_sha256):
                     raise ValueError(f"SHA-256 checksum mismatch for {session_id}")
                 installed = _install_archive(
@@ -620,6 +742,14 @@ def _seed_from_manifest(
             finally:
                 if tmp_zip is not None:
                     tmp_zip.unlink(missing_ok=True)
+                _set_status(
+                    enabled=True,
+                    status="running",
+                    seeded=seeded,
+                    skipped=skipped,
+                    failed=failed,
+                    last_error=last_error,
+                )
     finally:
         if owns_client:
             http_client.close()
@@ -636,6 +766,8 @@ def seed_demo_sessions(
     max_bundle_bytes: int = MAX_BUNDLE_BYTES,
     max_zip_members: int = MAX_ZIP_MEMBERS,
     max_uncompressed_bytes: int = MAX_UNCOMPRESSED_BYTES,
+    max_retries: int = DOWNLOAD_MAX_RETRIES,
+    retry_backoff_seconds: float = DOWNLOAD_RETRY_BACKOFF_SECONDS,
 ) -> dict[str, Any]:
     """执行演示会话自动导入并更新线程安全状态快照。"""
     resolved_dir = (
@@ -690,6 +822,8 @@ def seed_demo_sessions(
             max_bundle_bytes=max_bundle_bytes,
             max_zip_members=max_zip_members,
             max_uncompressed_bytes=max_uncompressed_bytes,
+            max_retries=max_retries,
+            retry_backoff_seconds=retry_backoff_seconds,
         )
         if err is not None:
             last_error = err

@@ -7,14 +7,14 @@ interface ApiOptions extends RequestInit {
   signal?: AbortSignal;
   /**
    * 网络层故障（TypeError: Failed to fetch / 超时）或幂等读请求的瞬时网关错误
-   * （502/503/504）时的额外重试次数。
+   * （502/503/504 及 Cloudflare 520–524）时的额外重试次数。
    * 默认值：幂等读请求（GET/HEAD）为 2，写请求（POST/PUT/PATCH/DELETE）为 0。
    * 显式传入 0 可关闭重试；用户主动取消（AbortSignal）与 4xx/500 一律不重试。
    */
   retries?: number;
 }
 
-const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504]);
+const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
 const DEFAULT_GET_TIMEOUT_MS = 15_000;
 const DEFAULT_MUTATION_TIMEOUT_MS = 30_000;
 const DEFAULT_GET_RETRIES = 2;
@@ -44,10 +44,50 @@ function requestHeaders(headers: HeadersInit = {}): HeadersInit {
   };
 }
 
+const HTML_ERROR_MARKER_RE =
+  /^\s*(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<title\b|<!--[\s\S]*?<html\b)/i;
+const HTML_CLOSING_TAG_RE = /<\/(?:html|body|title|head)>/i;
+
+function isHtmlErrorPayload(text: string): boolean {
+  return HTML_ERROR_MARKER_RE.test(text) || HTML_CLOSING_TAG_RE.test(text);
+}
+
+function describeHtmlError(status: number): string {
+  if (status === 502) {
+    return "服务网关暂时不可用（502），后端可能正在重启或更新，请稍后重试。";
+  }
+  if (status === 503) {
+    return "服务暂时繁忙或正在启动（503），请稍后重试。";
+  }
+  if (status === 504) {
+    return "服务响应超时（504），请稍后重试。";
+  }
+  if (status >= 520 && status <= 523) {
+    return `无法连接到源站服务（${status}），服务可能正在重启，请稍后重试。`;
+  }
+  if (status === 524) {
+    return "源站响应超时（524），请稍后重试。";
+  }
+  if (status === 403) {
+    return "访问被安全网关拦截（403），请刷新页面后重试。";
+  }
+  if (status === 429) {
+    return "请求过于频繁（429），请稍后重试。";
+  }
+  if (status >= 500) {
+    return `服务暂时不可用（${status}），请稍后重试。`;
+  }
+  return `请求失败 (${status})`;
+}
+
 function describeApiError(payload: unknown, status: number): string {
   if (payload == null || payload === "") return `请求失败 (${status})`;
   if (typeof payload === "string") {
-    // 服务端返回整页 HTML 时截断到 200 字符，避免错误消息变成一长坨标签。
+    // 反代 / Cloudflare 返回整页 HTML 错误页（如 502 Bad Gateway / 524 Timeout）时，
+    // 绝不把原始 <!DOCTYPE html> 标签泄漏到界面提示中，统一翻译为可读中文提示。
+    if (isHtmlErrorPayload(payload)) {
+      return describeHtmlError(status);
+    }
     const trimmed = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
     return trimmed;
   }
@@ -159,8 +199,8 @@ async function fetchWithRetry<T = Response>(
       if (!transient || attempt >= maxAttempts) {
         throw error;
       }
-      // 指数退避：400ms / 800ms …；退避期间支持 AbortSignal 立即中断，避免取消后幽灵重试
-      await sleepWithAbort(RETRY_BASE_DELAY_MS * attempt, providedSignal);
+      // 指数退避：400ms / 800ms / 1600ms …；退避期间支持 AbortSignal 立即中断，避免取消后幽灵重试
+      await sleepWithAbort(RETRY_BASE_DELAY_MS * 2 ** (attempt - 1), providedSignal);
     }
   }
   // 理论不可达：循环最后一轮要么 return 要么 throw
@@ -171,9 +211,23 @@ async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise
   try {
     return await fetchWithRetry<T>(path, options, async (response) => {
       const contentType = response.headers.get("content-type") || "";
-      const payload: unknown = contentType.includes("application/json")
-        ? await response.json()
-        : await response.text();
+      let payload: unknown;
+      if (contentType.includes("application/json")) {
+        if (response.ok) {
+          payload = await response.json();
+        } else {
+          // 先克隆一份以防代理带着 application/json 头却返回了 HTML 错误页：
+          // 正常 JSON 走 response.json()，非法 JSON 再从 clone 读取文本交由 describeApiError 翻译。
+          const clone = typeof response.clone === "function" ? response.clone() : null;
+          try {
+            payload = await response.json();
+          } catch {
+            payload = clone ? await clone.text() : "";
+          }
+        }
+      } else {
+        payload = await response.text();
+      }
       if (!response.ok) {
         const retryAfter = Number(response.headers.get("retry-after"));
         throw new ApiError(

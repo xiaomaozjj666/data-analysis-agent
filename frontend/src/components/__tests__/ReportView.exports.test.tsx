@@ -467,7 +467,9 @@ describe("ReportView 导出菜单", () => {
     openExportMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: /分析溯源/ }));
     await waitFor(() =>
-      expect(useErrorStore.getState().error).toBe("导出溯源失败：<html>Bad Gateway</html>"),
+      expect(useErrorStore.getState().error).toBe(
+        "导出溯源失败：服务网关暂时不可用（502），后端可能正在重启或更新，请稍后重试。",
+      ),
     );
 
     current = "office";

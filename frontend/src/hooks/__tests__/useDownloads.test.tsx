@@ -119,7 +119,9 @@ describe("useDownloads - downloadArtifact", () => {
       await result.current.downloadArtifact(artifact("a.html"));
     });
 
-    expect(useErrorStore.getState().error).toBe("下载失败：<html>Bad Gateway</html>");
+    expect(useErrorStore.getState().error).toBe(
+      "下载失败：服务网关暂时不可用（502），后端可能正在重启或更新，请稍后重试。",
+    );
   });
 
   it("请求被 abort 时给出超时文案而不是 AbortError 原文", async () => {

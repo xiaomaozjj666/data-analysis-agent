@@ -258,6 +258,10 @@ class SessionRegistry:
         self._lock = threading.RLock()
         # 对象存储网络 I/O 不持有全局注册表锁，但同一会话必须串行上传。
         self._storage_sync_locks: dict[str, threading.Lock] = {}
+        # 会话级恢复/删除/替换互斥锁：磁盘 CSV/Parquet 读取与 S3 恢复在全局
+        # _lock 外执行，避免单个大表恢复卡住所有其他会话的 list/get/预览；
+        # 锁顺序严格固定为 restore_lock -> _lock（绝不反向），消除死锁可能。
+        self._session_restore_locks: dict[str, threading.RLock] = {}
         self.runs_dir = runs_dir.resolve()
         self.max_sessions = max_sessions
         self.ttl_seconds = ttl_hours * 3600
@@ -391,11 +395,26 @@ class SessionRegistry:
             self._persist_locked(session_id, record)
         self._sync_storage(session_id, record.workspace.root)
 
-    def _restore_locked(self, session_id: str) -> SessionRecord | None:
-        # 若 session 正在删除中（delete 已 pop 但 rmtree 尚未完成），
-        # 拒绝恢复，防止返回指向已删目录的 record（H9 竞态修复）。
-        if session_id in self._deleting:
-            return None
+    def _get_restore_lock(self, session_id: str) -> threading.RLock:
+        """返回指定会话的可重入恢复锁（所有调用方必须先拿此锁，再拿 ``_lock``）。"""
+        with self._lock:
+            if len(self._session_restore_locks) > 2048:
+                stale = [
+                    sid
+                    for sid in list(self._session_restore_locks)
+                    if sid not in self._items and sid not in self._deleting
+                ]
+                for sid in stale[:1024]:
+                    candidate = self._session_restore_locks.get(sid)
+                    if candidate is not None and candidate.acquire(blocking=False):
+                        try:
+                            self._session_restore_locks.pop(sid, None)
+                        finally:
+                            candidate.release()
+            return self._session_restore_locks.setdefault(session_id, threading.RLock())
+
+    def _load_session_from_disk(self, session_id: str) -> SessionRecord | None:
+        """从本地磁盘或持久化存储加载会话（纯 I/O，不持有全局 ``_lock``）。"""
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", session_id):
             return None
         root = (self.runs_dir / session_id).resolve()
@@ -519,7 +538,16 @@ class SessionRegistry:
                 completed_steps=completed_steps if isinstance(completed_steps, list) else [],
                 suggested_followups=followups,
             )
-        self._items[session_id] = record
+        return record
+
+    def _restore_locked(self, session_id: str) -> SessionRecord | None:
+        # 若 session 正在删除中（delete 已 pop 但 rmtree 尚未完成），
+        # 拒绝恢复，防止返回指向已删目录的 record（H9 竞态修复）。
+        if session_id in self._deleting:
+            return None
+        record = self._load_session_from_disk(session_id)
+        if record is not None:
+            self._items[session_id] = record
         return record
 
     def create(self, workspace: DataWorkspace) -> tuple[str, SessionRecord]:
@@ -537,11 +565,31 @@ class SessionRegistry:
         with self._lock:
             removed_ids = self._prune_locked()
             record = self._items.get(session_id)
-            if record is None:
-                record = self._restore_locked(session_id)
             if record is not None:
                 record.last_access = time.monotonic()
-        self._cleanup_remote(removed_ids)
+        if removed_ids:
+            self._cleanup_remote(removed_ids)
+        if record is None:
+            # 未命中内存缓存时仅按 session_id 粒度加锁做磁盘/S3 恢复，绝不持全局
+            # _lock 做慢 I/O，避免单个会话首次加载卡住 list_recent 或其他会话请求。
+            with self._get_restore_lock(session_id):
+                with self._lock:
+                    record = self._items.get(session_id)
+                    if record is not None:
+                        record.last_access = time.monotonic()
+                    blocked = record is None and session_id in self._deleting
+                if record is None and not blocked:
+                    loaded = self._load_session_from_disk(session_id)
+                    if loaded is not None:
+                        with self._lock:
+                            if session_id not in self._deleting:
+                                existing = self._items.get(session_id)
+                                if existing is not None:
+                                    record = existing
+                                else:
+                                    self._items[session_id] = loaded
+                                    record = loaded
+                                record.last_access = time.monotonic()
         if record is None:
             raise HTTPException(status_code=404, detail="分析会话不存在或服务已经重启。")
         return record
@@ -562,25 +610,39 @@ class SessionRegistry:
         """从磁盘目录恢复会话到内存（用于导入与启动恢复）。
 
         导入流程：ZIP 已解压到 ``self.runs_dir / session_id``，本方法
-        调用 ``_restore_locked`` 读取 manifest 和工作区数据，注册到
-        ``self._items`` 并在 ``sync=True`` 时同步到对象存储。返回恢复的
+        读取 manifest 和工作区数据（在会话级恢复锁下、全局锁外执行），
+        注册到 ``self._items`` 并在 ``sync=True`` 时同步到对象存储。返回恢复的
         SessionRecord，若目录无效或损坏返回 None 由调用方清理临时目录。
 
         与 ``get`` 的区别：``get`` 在 session 不存在时抛 404，本方法
         返回 None 让导入端点能区分"目录无效"与"会话不存在"两种情况，
         并给出更具体的 400 错误提示。
         """
-        with self._lock:
-            if session_id in self._items:
-                return self._items[session_id]
-            removed_ids = self._prune_locked(reserve=1)
-            record = self._restore_locked(session_id)
-            if record is not None:
-                self._items[session_id] = record
+        removed_ids: list[str] = []
+        with self._get_restore_lock(session_id):
+            with self._lock:
+                existing = self._items.get(session_id)
+                if existing is not None:
+                    return existing
+                if session_id in self._deleting:
+                    return None
+            loaded = self._load_session_from_disk(session_id)
+            if loaded is None:
+                return None
+            with self._lock:
+                if session_id in self._deleting:
+                    return None
+                existing = self._items.get(session_id)
+                if existing is not None:
+                    record = existing
+                else:
+                    removed_ids = self._prune_locked(reserve=1)
+                    self._items[session_id] = loaded
+                    record = loaded
                 record.last_access = time.monotonic()
         if removed_ids:
             self._cleanup_remote(removed_ids)
-        if record is not None and sync:
+        if sync:
             self._sync_storage(session_id, record.workspace.root)
         return record
 
@@ -752,41 +814,46 @@ class SessionRegistry:
         root = (self.runs_dir / session_id).resolve()
         if self.runs_dir not in root.parents:
             raise HTTPException(status_code=404, detail="会话不存在。")
-        with self._lock:
-            record = self._items.get(session_id)
-            if record is not None and record.run_lock.locked():
-                raise HTTPException(status_code=409, detail="会话正在运行，请先取消分析再删除。")
-            self._items.pop(session_id, None)
-            # 标记为删除中：锁外 rmtree 期间，get() 的 _restore_locked
-            # 会检查此集合并拒绝恢复，防止竞态产生悬空 record（H9 修复）。
-            self._deleting.add(session_id)
-        # 锁外清理目录（I/O 密集，不持锁）。2026-11 修复：此前用
-        # ``shutil.rmtree(root, ignore_errors=True)``——Windows 下文件被
-        # 占用（服务进程持有 checkpoint 句柄、杀软扫描）时**静默失败**，
-        # 接口返回 204 但目录还在，侧栏（扫描磁盘）继续显示，用户反复
-        # 删都"删不掉"。现在 fail-loud：只读文件先 chmod 重试，仍删不掉
-        # 的逐一回报给调用方（HTTP 500 带具体文件）。
-        # 整个锁外阶段必须包在 try...finally 里，确保即使 rmtree 失败抛 500，
-        # _deleting 标记也会被清除，会话不会永久卡死在 404 状态。
-        try:
-            failures = _robust_rmtree(root)
-            if failures:
-                logger.error("Failed to remove session files for %s: %s", session_id, failures[:5])
-                raise HTTPException(
-                    status_code=500,
-                    detail=(
-                        f"删除会话目录失败：{len(failures)} 个文件被占用。"
-                        f"例如 {failures[0]}。请停止占用该目录的程序后重试。"
-                    ),
-                )
-            # 清理远端归档：与 _cleanup_remote 一致，失败仅记录不抛出
-            try:
-                self.storage.delete_session(session_id)
-            except Exception:
-                logger.exception("Session storage delete failed for %s", session_id)
-        finally:
+        with self._get_restore_lock(session_id):
             with self._lock:
-                self._deleting.discard(session_id)
+                record = self._items.get(session_id)
+                if record is not None and record.run_lock.locked():
+                    raise HTTPException(
+                        status_code=409, detail="会话正在运行，请先取消分析再删除。"
+                    )
+                self._items.pop(session_id, None)
+                # 标记为删除中：锁外 rmtree 期间，get() 会检查此集合并拒绝恢复，
+                # 防止竞态产生悬空 record（H9 修复）。
+                self._deleting.add(session_id)
+            # 锁外清理目录（I/O 密集，不持全局锁）。2026-11 修复：此前用
+            # ``shutil.rmtree(root, ignore_errors=True)``——Windows 下文件被
+            # 占用（服务进程持有 checkpoint 句柄、杀软扫描）时**静默失败**，
+            # 接口返回 204 但目录还在，侧栏（扫描磁盘）继续显示，用户反复
+            # 删都"删不掉"。现在 fail-loud：只读文件先 chmod 重试，仍删不掉
+            # 的逐一回报给调用方（HTTP 500 带具体文件）。
+            # 整个锁外阶段必须包在 try...finally 里，确保即使 rmtree 失败抛 500，
+            # _deleting 标记也会被清除，会话不会永久卡死在 404 状态。
+            try:
+                failures = _robust_rmtree(root)
+                if failures:
+                    logger.error(
+                        "Failed to remove session files for %s: %s", session_id, failures[:5]
+                    )
+                    raise HTTPException(
+                        status_code=500,
+                        detail=(
+                            f"删除会话目录失败：{len(failures)} 个文件被占用。"
+                            f"例如 {failures[0]}。请停止占用该目录的程序后重试。"
+                        ),
+                    )
+                # 清理远端归档：与 _cleanup_remote 一致，失败仅记录不抛出
+                try:
+                    self.storage.delete_session(session_id)
+                except Exception:
+                    logger.exception("Session storage delete failed for %s", session_id)
+            finally:
+                with self._lock:
+                    self._deleting.discard(session_id)
 
     def rename(self, session_id: str, title: str) -> str:
         """重命名会话：更新 title 字段并持久化到 session.json + 远端归档。
@@ -797,17 +864,25 @@ class SessionRegistry:
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", session_id):
             raise HTTPException(status_code=404, detail="会话不存在。")
         cleaned = title.strip()[:80]
-        with self._lock:
-            record = self._items.get(session_id)
-            if record is None:
-                # 内存没有则尝试从磁盘恢复（用户可能在另一进程重命名）
-                record = self._restore_locked(session_id)
-            if record is None:
-                raise HTTPException(status_code=404, detail="会话不存在。")
-            record.title = cleaned or None
-            record.last_access = time.monotonic()
-            self._persist_locked(session_id, record)
-        self._sync_storage(session_id, record.workspace.root)
+        with self._get_restore_lock(session_id):
+            with self._lock:
+                record = self._items.get(session_id)
+                blocked = record is None and session_id in self._deleting
+            if record is None and not blocked:
+                # 内存没有则锁外从磁盘恢复（用户可能在另一进程重命名）
+                loaded = self._load_session_from_disk(session_id)
+                if loaded is not None:
+                    with self._lock:
+                        if session_id not in self._deleting:
+                            record = self._items.setdefault(session_id, loaded)
+            with self._lock:
+                if record is None or session_id in self._deleting:
+                    raise HTTPException(status_code=404, detail="会话不存在。")
+                record.title = cleaned or None
+                record.last_access = time.monotonic()
+                self._persist_locked(session_id, record)
+                root = record.workspace.root
+        self._sync_storage(session_id, root)
         return cleaned
 
 

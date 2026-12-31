@@ -104,6 +104,24 @@ describe("requestHeaders / describeApiError", () => {
     expect(describeApiError(circular, 418)).toBe("请求失败 (418)");
     expect(describeApiError(42, 400)).toBe("42");
   });
+
+  it("将 Cloudflare / 反代 HTML 错误页翻译为友好中文提示，不泄漏原始标签", () => {
+    const cf502Html =
+      '<!DOCTYPE html> <!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]--> <title>jjz68.cn | 502: Bad gateway</title></html>';
+    const msg502 = describeApiError(cf502Html, 502);
+    expect(msg502).toContain("502");
+    expect(msg502).not.toContain("<!DOCTYPE");
+    expect(msg502).not.toContain("<html");
+
+    expect(describeApiError("<html><body>503 Service Unavailable</body></html>", 503)).toContain("503");
+    expect(describeApiError("<!doctype html><html><body>504</body></html>", 504)).toContain("504");
+    expect(describeApiError(cf502Html, 522)).toContain("522");
+    expect(describeApiError(cf502Html, 524)).toContain("524");
+    expect(describeApiError("<html><body>Forbidden</body></html>", 403)).toContain("403");
+    expect(describeApiError("<html><body>Rate limited</body></html>", 429)).toContain("429");
+    expect(describeApiError("<html><body>Server Error</body></html>", 500)).toContain("500");
+    expect(describeApiError("<html><body>Not Found</body></html>", 404)).toBe("请求失败 (404)");
+  });
 });
 
 describe("api", () => {
@@ -568,5 +586,61 @@ describe("fetchWithRetry", () => {
     expect(resp.status).toBe(200);
     expect(await resp.text()).toBe("hello");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("对 Cloudflare 520-524 瞬时源站错误自动重试，全部耗尽后输出可读中文而非 HTML", async () => {
+    vi.useFakeTimers();
+    const cfHtml =
+      '<!DOCTYPE html> <!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]--> <body>522</body></html>';
+    let calls = 0;
+    const recoverMock = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve(
+          new Response(cfHtml, { status: 522, headers: { "content-type": "text/html; charset=UTF-8" } }),
+        );
+      }
+      if (calls === 2) {
+        return Promise.resolve(
+          new Response(cfHtml, { status: 524, headers: { "content-type": "text/html; charset=UTF-8" } }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: "demo_01" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", recoverMock);
+
+    const recovered = api<{ id: string }>("/api/sessions/demo_01", { retries: 2 });
+    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(800);
+    await expect(recovered).resolves.toEqual({ id: "demo_01" });
+    expect(recoverMock).toHaveBeenCalledTimes(3);
+
+    // 全部重试仍返回 Cloudflare 502 HTML（哪怕带异常 application/json 头）时，抛出干净中文提示
+    const failMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(cfHtml, {
+          status: 502,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", failMock);
+    const failed = api("/api/sessions/demo_01", { retries: 1 });
+    const assertion = expect(failed).rejects.toMatchObject({
+      name: "ApiError",
+      status: 502,
+      message: expect.stringContaining("502"),
+    });
+    await vi.advanceTimersByTimeAsync(400);
+    await assertion;
+    await failed.catch((err: Error) => {
+      expect(err.message).not.toContain("<!DOCTYPE");
+    });
+    expect(failMock).toHaveBeenCalledTimes(2);
   });
 });

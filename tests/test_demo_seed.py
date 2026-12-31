@@ -913,3 +913,177 @@ def test_demo_sessions_protected_from_ttl_and_lru_eviction(tmp_path: Path) -> No
     assert {"demo_01_protected", "demo_02_protected"} <= listed_ids
     restored = registry.get("demo_01_protected")
     assert len(restored.workspace.dataframe) == 1
+
+
+# ---------------------------------------------------------------------------
+# 重试、增量状态与并发无锁阻塞回归测试
+# ---------------------------------------------------------------------------
+
+
+def test_seed_from_remote_manifest_retries_transient_timeouts_and_502_and_reports_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(demo_seed.socket, "getaddrinfo", _public_dns)
+    runs_dir = tmp_path / "runs"
+    registry = SessionRegistry(runs_dir, max_sessions=20, ttl_hours=24)
+
+    zip1, sha1 = _make_session_zip_bytes(session_id="demo_retry_1", title="重试演示1")
+    zip2, sha2 = _make_session_zip_bytes(session_id="demo_retry_2", title="重试演示2")
+    manifest = {
+        "version": 1,
+        "bundles": [
+            {
+                "session_id": "demo_retry_1",
+                "url": "https://cdn.example/demo_retry_1.zip",
+                "sha256": sha1,
+                "size": len(zip1),
+            },
+            {
+                "session_id": "demo_retry_2",
+                "url": "https://cdn.example/demo_retry_2.zip",
+                "sha256": sha2,
+                "size": len(zip2),
+            },
+        ],
+    }
+
+    counts = {"manifest": 0, "b1": 0, "b2": 0}
+    mid_status: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("manifest.json"):
+            counts["manifest"] += 1
+            if counts["manifest"] == 1:
+                raise httpx.ReadTimeout("timed out")
+            if counts["manifest"] == 2:
+                return httpx.Response(502, text="<html><body>502 Bad Gateway</body></html>")
+            return httpx.Response(200, json=manifest)
+        if url.endswith("demo_retry_1.zip"):
+            counts["b1"] += 1
+            if counts["b1"] == 1:
+                return httpx.Response(503, text="Service Unavailable")
+            return httpx.Response(200, content=zip1)
+        if url.endswith("demo_retry_2.zip"):
+            # 到第 2 个包时，/api/health 应已能观测到第 1 个包已完成（增量更新）
+            if not mid_status:
+                mid_status.update(demo_seed.get_demo_seed_status())
+            counts["b2"] += 1
+            return httpx.Response(200, content=zip2)
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False) as client:
+        status = demo_seed.seed_demo_sessions(
+            registry,
+            manifest_url="https://cdn.example/manifest.json",
+            client=client,
+            max_retries=2,
+            retry_backoff_seconds=0.0,
+        )
+
+    assert status["status"] == "ready"
+    assert status["seeded"] == ["demo_retry_1", "demo_retry_2"]
+    assert counts == {"manifest": 3, "b1": 2, "b2": 1}
+    assert mid_status["status"] == "running"
+    assert mid_status["seeded"] == ["demo_retry_1"]
+
+
+def test_registry_get_does_not_hold_global_lock_during_disk_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """慢会话首次从磁盘恢复时，不应阻塞其他会话的 get 或 list_recent。"""
+    runs_dir = tmp_path / "runs"
+    seed_reg = SessionRegistry(runs_dir, max_sessions=20, ttl_hours=24)
+    for sid in ("demo_slow", "demo_fast"):
+        ws = DataWorkspace(runs_dir, session_id=sid)
+        src = ws.save_upload("data.csv", b"a,b\n1,2\n")
+        ws.load(src)
+        seed_reg.create(ws)
+
+    # 新注册表模拟重启后冷加载
+    reg = SessionRegistry(runs_dir, max_sessions=20, ttl_hours=24)
+    entered = threading.Event()
+    release = threading.Event()
+    orig_load = reg._load_session_from_disk
+
+    def _gated_load(session_id: str) -> Any:
+        if session_id == "demo_slow":
+            entered.set()
+            assert release.wait(timeout=5.0)
+        return orig_load(session_id)
+
+    monkeypatch.setattr(reg, "_load_session_from_disk", _gated_load)
+
+    slow_done = threading.Event()
+    slow_errors: list[Exception] = []
+
+    def _worker() -> None:
+        try:
+            reg.get("demo_slow")
+        except Exception as exc:  # noqa: BLE001
+            slow_errors.append(exc)
+        finally:
+            slow_done.set()
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+    try:
+        assert entered.wait(timeout=5.0)
+        # 在 demo_slow 卡在磁盘恢复期间，demo_fast 与 list_recent 必须立即返回
+        fast_record = reg.get("demo_fast")
+        assert len(fast_record.workspace.dataframe) == 1
+        listed = {item["id"] for item in reg.list_recent(limit=10)}
+        assert {"demo_slow", "demo_fast"} <= listed
+    finally:
+        release.set()
+        thread.join(timeout=5.0)
+    assert slow_done.is_set()
+    assert not slow_errors
+
+
+def test_demo_upgrade_swap_never_returns_404_to_concurrent_get(tmp_path: Path) -> None:
+    """demo_* 原子升级替换期间，并发 get() 不应撞见空目录返回 404。"""
+    runs_dir = tmp_path / "runs"
+    reg = SessionRegistry(runs_dir, max_sessions=20, ttl_hours=24)
+
+    old_zip, old_sha = _make_session_zip_bytes(session_id="demo_race", title="旧版本")
+    new_zip, new_sha = _make_session_zip_bytes(session_id="demo_race", title="新版本")
+    old_path = tmp_path / "old.zip"
+    new_path = tmp_path / "new.zip"
+    old_path.write_bytes(old_zip)
+    new_path.write_bytes(new_zip)
+
+    assert demo_seed._install_archive(reg, "demo_race", old_path, expected_sha256=old_sha) is True
+
+    stop = threading.Event()
+    errors: list[Exception] = []
+
+    def _reader() -> None:
+        while not stop.is_set():
+            try:
+                rec = reg.get("demo_race")
+                assert rec.title in {"旧版本", "新版本"}
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+                return
+
+    reader = threading.Thread(target=_reader, daemon=True)
+    reader.start()
+    try:
+        for _ in range(5):
+            assert (
+                demo_seed._install_archive(
+                    reg,
+                    "demo_race",
+                    new_path,
+                    expected_sha256=new_sha,
+                    replace_existing=True,
+                )
+                is True
+            )
+    finally:
+        stop.set()
+        reader.join(timeout=5.0)
+
+    assert not errors
+    assert reg.get("demo_race").title == "新版本"
