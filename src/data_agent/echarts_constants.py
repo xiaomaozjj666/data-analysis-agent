@@ -413,7 +413,14 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
         }
         if (cur.xAxis && cur.xAxis.length) update.xAxis = cur.xAxis.map(function() { return axisUpdate(); });
         if (cur.yAxis && cur.yAxis.length) update.yAxis = cur.yAxis.map(function() { return axisUpdate(); });
-        if (cur.parallelAxis && cur.parallelAxis.length) update.parallelAxis = cur.parallelAxis.map(function() { return axisUpdate(); });
+        if (cur.parallelAxis && cur.parallelAxis.length) {
+          var haloColor = isDark ? '#141417' : '#ffffff';
+          update.parallelAxis = cur.parallelAxis.map(function() {
+            var base = axisUpdate();
+            base.axisLabel.textBorderColor = haloColor;
+            return base;
+          });
+        }
         if (cur.angleAxis && cur.angleAxis.length) update.angleAxis = cur.angleAxis.map(function() { return axisUpdate(); });
         if (cur.radiusAxis && cur.radiusAxis.length) update.radiusAxis = cur.radiusAxis.map(function() { return axisUpdate(); });
         if (cur.radar && cur.radar.length) {
@@ -533,7 +540,15 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
                   var copy = {};
                   for (var dk in d) {
                     if (!Object.prototype.hasOwnProperty.call(d, dk)) continue;
-                    copy[dk] = (dk === 'itemStyle' || dk === 'label') ? mapNode(d[dk], tbl, rf, rt) : d[dk];
+                    if (dk === 'label' && d[dk] && typeof d[dk] === 'object') {
+                      var mappedLbl = mapNode(d[dk], tbl, rf, rt);
+                      if (d[dk].textBorderColor && /^#fff/i.test(String(d[dk].textBorderColor))) {
+                        mappedLbl.textBorderColor = isDark ? '#141417' : d[dk].textBorderColor;
+                      }
+                      copy[dk] = mappedLbl;
+                    } else {
+                      copy[dk] = dk === 'itemStyle' ? mapNode(d[dk], tbl, rf, rt) : d[dk];
+                    }
                   }
                   return copy;
                 });
