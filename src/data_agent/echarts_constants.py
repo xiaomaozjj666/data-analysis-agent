@@ -17,6 +17,8 @@ from data_agent.chart_palette import (
     SEMANTIC_NEGATIVE_DARK,
     SEMANTIC_NEGATIVE_LIGHT,
     SEQUENTIAL_STEEL_DARK,
+    SEQUENTIAL_TEAL_DARK,
+    SEQUENTIAL_WARM_DARK,
     hex_to_rgba_prefix,
 )
 from data_agent.tools._plotly_render import _CHART_COLORS
@@ -245,6 +247,41 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     btn.innerHTML = isDark ? SUN_SVG : MOON_SVG;
     btn.title = isDark ? '切换到亮色' : '切换到暗色';
     btn.setAttribute('aria-label', isDark ? '切换到亮色' : '切换到暗色');
+    btn.style.background = isDark ? 'rgba(24,24,28,0.92)' : 'rgba(255,255,255,0.92)';
+    btn.style.borderColor = isDark ? '#2e3038' : '#e4e6ea';
+    btn.style.color = isDark ? '#e4e4e7' : '#1a1d29';
+  }
+
+  // 解析 #RRGGBB 为 [r, g, b]（0..1），用于精准识别顺序色标 vs 发散色标与色相族
+  function _hexRgb01(hex) {
+    if (typeof hex !== 'string') return null;
+    var m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return null;
+    var n = parseInt(m[1], 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+  function _hexLum(hex) {
+    var rgb = _hexRgb01(hex);
+    if (!rgb) return 0.5;
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  }
+  function _pickDarkVisualMapScale(lightColors) {
+    if (!Array.isArray(lightColors) || lightColors.length < 2) return __SEQ_DARK_JSON__;
+    var firstL = _hexLum(lightColors[0]);
+    var lastL = _hexLum(lightColors[lightColors.length - 1]);
+    var midL = _hexLum(lightColors[Math.floor(lightColors.length / 2)]);
+    // 真正发散色标：两端偏深、中点显著更亮（如 钢蓝 ↔ 浅灰 ↔ 绯红）
+    if (lightColors.length >= 3 && midL > firstL + 0.14 && midL > lastL + 0.14) {
+      return __DIV_DARK_JSON__;
+    }
+    // 顺序色标：按高亮端色相家族精准匹配（暖陶红 / 矿物松青 / 静谧钢蓝）
+    var endRgb = _hexRgb01(lightColors[lightColors.length - 1]);
+    if (endRgb) {
+      var r = endRgb[0], g = endRgb[1], b = endRgb[2];
+      if (r > g + 0.12 && r > b + 0.12) return __SEQ_WARM_DARK_JSON__;
+      if (g >= r + 0.08 && g >= b - 0.04) return __SEQ_TEAL_DARK_JSON__;
+    }
+    return __SEQ_DARK_JSON__;
   }
 
   // 系列色板双向映射：与 Python chart_palette.py（CHART_COLORS_LIGHT ↔ CHART_COLORS_DARK
@@ -258,11 +295,14 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     var t = {}, i;
     for (i = 0; i < LP.length; i++) t[toDark ? LP[i] : DP[i]] = toDark ? DP[i] : LP[i];
     if (toDark) {
-      // 符号描边白→融入暗底；系列级深色文字→亮字；柱顶标签等次级文字→暗色次级色
+      // 符号描边白→融入暗底；系列级深色文字/zinc 令牌→亮字；次级灰字→暗色次级色
       t['#fff'] = '#141417'; t['#ffffff'] = '#141417'; t['#1a1d29'] = '#e4e4e7';
-      t['#18181b'] = '#e4e4e7'; t['#6b7280'] = '#a1a1aa'; t['#606069'] = '#a1a1aa';
+      t['#18181b'] = '#e4e4e7'; t['#27272a'] = '#e4e4e7'; t['#3f3f46'] = '#d4d4d8';
+      t['#52525b'] = '#b4b4be'; t['#6b7280'] = '#a1a1aa'; t['#606069'] = '#a1a1aa';
+      t['#71717a'] = '#a1a1aa';
     } else {
       t['#141417'] = '#ffffff'; t['#1a1b1e'] = '#ffffff'; t['#e4e4e7'] = '#18181b';
+      t['#d4d4d8'] = '#3f3f46'; t['#b4b4be'] = '#52525b';
       t['#e8eaed'] = '#18181b'; t['#a1a1aa'] = '#606069'; t['#9aa0a6'] = '#606069';
     }
     return t;
@@ -376,6 +416,15 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
         if (cur.parallelAxis && cur.parallelAxis.length) update.parallelAxis = cur.parallelAxis.map(function() { return axisUpdate(); });
         if (cur.angleAxis && cur.angleAxis.length) update.angleAxis = cur.angleAxis.map(function() { return axisUpdate(); });
         if (cur.radiusAxis && cur.radiusAxis.length) update.radiusAxis = cur.radiusAxis.map(function() { return axisUpdate(); });
+        if (cur.radar && cur.radar.length) {
+          update.radar = cur.radar.map(function() {
+            return {
+              axisName: { color: labelColor },
+              axisLine: { lineStyle: { color: splitColor } },
+              splitLine: { lineStyle: { color: splitColor } }
+            };
+          });
+        }
         // 日历坐标系（Calendar Heatmap）：月/日/年标签与格子描边/分割线跟随主题
         if (cur.calendar && cur.calendar.length) {
           update.calendar = cur.calendar.map(function() {
@@ -431,12 +480,7 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
             var light = chart.__vmLightRange[i];
             var upd = { textStyle: { color: labelColor } };
             if (light && light.length) {
-              var diverging = light.length >= 5;
-              upd.inRange = { color: isDark
-                ? (diverging
-                    ? __DIV_DARK_JSON__
-                    : __SEQ_DARK_JSON__)
-                : light };
+              upd.inRange = { color: isDark ? _pickDarkVisualMapScale(light) : light };
             }
             if (densityBands) {
               var want = isDark ? densityBands.dark : densityBands.light;
@@ -481,6 +525,21 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
               });
               dataMapped = true;
             }
+            if (s.type === 'bar' && Array.isArray(s.data)) {
+              var hasDataStyle = s.data.some(function(d) { return d && typeof d === 'object' && (d.itemStyle || d.label); });
+              if (hasDataStyle) {
+                m.data = s.data.map(function(d) {
+                  if (!d || typeof d !== 'object') return d;
+                  var copy = {};
+                  for (var dk in d) {
+                    if (!Object.prototype.hasOwnProperty.call(d, dk)) continue;
+                    copy[dk] = (dk === 'itemStyle' || dk === 'label') ? mapNode(d[dk], tbl, rf, rt) : d[dk];
+                  }
+                  return copy;
+                });
+                dataMapped = true;
+              }
+            }
             if (s.type === 'boxplot' && Array.isArray(s.data)) {
               // 箱体颜色在数据项级 itemStyle（mapNode 跳过 data），单独映射：
               // 保留五数概括 value，只翻转填充/描边色，暗底下箱体同步提亮
@@ -515,7 +574,7 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
                     // 白字）；密度图峰值标签自带白底深红字（两种主题都可读），
                     // 颜色必须原样保留，否则会被翻成白/深蓝压在白色标签底上。
                     if (String(d.label.color).toLowerCase() === '#ffffff') {
-                      label.color = isDark ? '#16324a' : '#ffffff';
+                      label.color = isDark ? '#18181b' : '#ffffff';
                     }
                     copy.label = label;
                     return copy;
@@ -548,6 +607,18 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
             }
             if (s.type === 'sankey') {
               m.label = Object.assign({}, m.label || {}, { color: textColor });
+              if (Array.isArray(s.data)) {
+                m.data = s.data.map(function(d) {
+                  if (!d || !d.itemStyle) return d;
+                  var copy = {};
+                  for (var dk in d) {
+                    if (Object.prototype.hasOwnProperty.call(d, dk)) copy[dk] = d[dk];
+                  }
+                  copy.itemStyle = mapNode(d.itemStyle, tbl, rf, rt);
+                  return copy;
+                });
+                dataMapped = true;
+              }
               delete m.links;
               delete m.edges;
             }
@@ -595,7 +666,8 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     });
   }
 
-  setTimeout(applyTheme, 100);
+  applyTheme();
+  setTimeout(applyTheme, 120);
   var observer = new MutationObserver(function() { setTimeout(applyTheme, 50); });
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
@@ -634,6 +706,8 @@ _ECHARTS_DARK_MODE_SCRIPT = (
     .replace("__DR_JSON__", json.dumps([hex_to_rgba_prefix(c) for c in _DARK_SWAP_DARK]))
     .replace("__DIV_DARK_JSON__", json.dumps(list(DIVERGING_CORR_DARK)))
     .replace("__SEQ_DARK_JSON__", json.dumps(list(SEQUENTIAL_STEEL_DARK)))
+    .replace("__SEQ_TEAL_DARK_JSON__", json.dumps(list(SEQUENTIAL_TEAL_DARK)))
+    .replace("__SEQ_WARM_DARK_JSON__", json.dumps(list(SEQUENTIAL_WARM_DARK)))
 )
 
 _ECHARTS_HTML_TEMPLATE = """<!doctype html>

@@ -269,6 +269,17 @@ function adaptTracesForDark(data: unknown[]): unknown[] {
         copy.gauge = { ...gauge, bar: { ...bar, color: liftDarkColor(bar.color) } };
       }
     }
+    for (const wfKey of ["increasing", "decreasing", "totals"] as const) {
+      const wf = asRecord(record[wfKey]);
+      const wfMarker = asRecord(wf?.marker);
+      if (wf && wfMarker && "color" in wfMarker) {
+        copy[wfKey] = { ...wf, marker: { ...wfMarker, color: liftDarkColor(wfMarker.color) } };
+      }
+    }
+    const node = asRecord(record.node);
+    if (node && "color" in node) {
+      copy.node = { ...node, color: liftDarkColor(node.color) };
+    }
     if (record.type === "heatmap" && Array.isArray(record.colorscale)) {
       const stops = record.colorscale;
       if (
@@ -711,11 +722,12 @@ export function simplifyPlotlyForThumb(
       }
     }
   }
-  // 3D 场景：铺满 domain、背景与轴墙同步主题色，显式置空轴标题防止 Plotly 回填默认 X/Y/Z；
+  // 3D 场景：铺满 domain、背景与轴墙同步主题色，显式置空轴标题与 3D 标注防止缩略卡拥挤；
   // 适度拉近过远的相机视距（保持视角不变），让 3D 曲面/点云在迷你画布中饱满居中且不裁切。
   const scene = asRecord(layout.scene);
   if (scene) {
     const sceneCopy: Record<string, unknown> = { ...scene };
+    delete sceneCopy.annotations;
     sceneCopy.domain = { x: [0, 1], y: [0, 1] };
     sceneCopy.bgcolor = theme.paper;
     const camera = asRecord(sceneCopy.camera);
@@ -749,7 +761,9 @@ export function simplifyPlotlyForThumb(
       copy.title = { text: "" };
       copy.showticklabels = false;
       copy.showspikes = false;
-      copy.backgroundcolor = theme.paper;
+      if (copy.showbackground !== false) {
+        copy.backgroundcolor = theme.paper;
+      }
       copy.gridcolor = sceneGrid;
       copy.zerolinecolor = theme.zeroLine;
       copy.linecolor = sceneGrid;
@@ -801,7 +815,18 @@ export function simplifyPlotlyForThumb(
   if (density) {
     data = densityTraces(rawData, densityColorscale);
   } else {
-    const themed = isDark ? adaptTracesForDark(rawData) : rawData;
+    const metaRec = asRecord(srcLayout.meta);
+    const themeScalesRec = asRecord(metaRec?.theme_colorscales);
+    const darkHeatmapScale = isDark && Array.isArray(themeScalesRec?.dark) ? themeScalesRec.dark : null;
+    const themed = isDark
+      ? adaptTracesForDark(rawData).map((tr) => {
+          const rec = asRecord(tr);
+          if (rec?.type === "heatmap" && darkHeatmapScale) {
+            return { ...rec, colorscale: darkHeatmapScale };
+          }
+          return tr;
+        })
+      : rawData;
     data = simplifyNonDensityTraces(themed, is3d, theme.font);
   }
   return { data, layout };

@@ -74,12 +74,26 @@ SEQUENTIAL_TEAL_LIGHT: tuple[str, ...] = (
     "#3E928A",
     "#1C5C57",
 )
+SEQUENTIAL_TEAL_DARK: tuple[str, ...] = (
+    "#181D20",
+    "#1D3838",
+    "#265C59",
+    "#3B948D",
+    "#6ED1C7",
+)
 SEQUENTIAL_WARM_LIGHT: tuple[str, ...] = (
     "#FAF5F2",
     "#F1D4C8",
     "#E3A792",
     "#D16D52",
     "#A84436",
+)
+SEQUENTIAL_WARM_DARK: tuple[str, ...] = (
+    "#1F1A1B",
+    "#3E2625",
+    "#6F3933",
+    "#B35A49",
+    "#E88E76",
 )
 
 #: 发散双色阶（相关性矩阵等：负=静谧钢蓝 ↔ 0=中性微灰 ↔ 正=克制绯红）
@@ -109,6 +123,16 @@ SURFACE_3D_LIGHT: tuple[tuple[float, str], ...] = (
     (0.55, "#3E8493"),
     (0.80, "#66AE9F"),
     (1.0, "#B8DEC9"),
+)
+
+#: 3D 工艺良率语义地形色标（柔陶赤失控低谷 → 暖雾灰临界过渡 → 静谧钢蓝 → 矿物松青高地）
+SURFACE_3D_YIELD: tuple[tuple[float, str], ...] = (
+    (0.00, "#B85349"),
+    (0.24, "#D48B74"),
+    (0.46, "#C5CFD9"),
+    (0.68, "#4E84A2"),
+    (0.86, "#2E8A82"),
+    (1.00, "#7AC7B8"),
 )
 
 #: 3D 风险/碳排放连续色标（低值经济钢蓝 → 雾银 → 高值陶红/绯红预警）

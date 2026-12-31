@@ -12,8 +12,12 @@ import numpy as np
 import pandas as pd
 
 from data_agent.chart_palette import (
+    CHART_COLORS_DARK,
     CHART_COLORS_LIGHT,
+    SEMANTIC_NEGATIVE_DARK,
+    SEMANTIC_NEGATIVE_LIGHT,
     SURFACE_3D_LIGHT,
+    hex_to_rgba_prefix,
 )
 from data_agent.density import build_density_view, should_use_density
 
@@ -139,8 +143,8 @@ def _refine_scatter_3d(fig: Any, *, rows: int) -> None:
     fig.update_layout(
         scene=scene,
         uirevision="keep",
-        # 3D 图例横排在底部会挤压立方体高度，改为贴右侧竖排
-        legend={"orientation": "v", "x": 1.0, "xanchor": "right", "y": 0.5},
+        # 3D 图例横排在底部会挤压立方体高度，改为贴右侧竖排并锁定等大图标
+        legend={"orientation": "v", "x": 1.0, "xanchor": "right", "y": 0.5, "itemsizing": "constant"},
         margin={"l": 0, "r": 0, "t": 56, "b": 0},
         hoverlabel={"namelength": -1},
     )
@@ -588,6 +592,16 @@ _PLOTLY_DARK_MODE_SCRIPT = (
     var pageBg = isDark ? '#141417' : '#ffffff';
     document.documentElement.style.background = pageBg;
     document.body.style.background = pageBg;
+    var interpEl = document.querySelector('.plotly-interpretation');
+    if (interpEl) {
+      interpEl.style.background = isDark ? '#141417' : '#fafafa';
+      interpEl.style.color = isDark ? '#b4b4be' : '#4a4a52';
+      interpEl.style.borderTopColor = isDark ? '#27272c' : '#e4e4e7';
+    }
+    var interpTitleEl = document.querySelector('.plotly-interpretation-title');
+    if (interpTitleEl) {
+      interpTitleEl.style.color = isDark ? '#90909b' : '#606069';
+    }
     var plotEl = document.querySelector('.plotly-graph-div');
     if (!plotEl || !plotEl.layout || !window.Plotly) {
       if (_themeRetries < 40) {
@@ -619,6 +633,39 @@ _PLOTLY_DARK_MODE_SCRIPT = (
       return;
     }
     plotEl.__appliedTheme = desiredTheme;
+    var LP = __PL_LP_JSON__;
+    var DP = __PL_DP_JSON__;
+    var LR = __PL_LR_JSON__;
+    var DR = __PL_DR_JSON__;
+    function mapPaletteColor(val, toDark) {
+      if (typeof val !== 'string') return val;
+      var low = val.trim().toLowerCase();
+      var fromArr = toDark ? LP : DP;
+      var toArr = toDark ? DP : LP;
+      for (var i = 0; i < fromArr.length; i++) {
+        if (low === fromArr[i]) return toArr[i];
+      }
+      var rf = toDark ? LR : DR;
+      var rt = toDark ? DR : LR;
+      for (var j = 0; j < rf.length; j++) {
+        if (low.indexOf(rf[j]) === 0) return rt[j] + low.slice(rf[j].length);
+      }
+      if (toDark) {
+        if (low === '#18181b' || low === '#27272a') return '#e4e4e7';
+        if (low === '#3f3f46' || low === '#52525b') return '#d4d4d8';
+        if (low === '#71717a' || low === '#606069') return '#a1a1aa';
+      } else {
+        if (low === '#e4e4e7') return '#18181b';
+        if (low === '#d4d4d8') return '#3f3f46';
+        if (low === '#a1a1aa') return '#71717a';
+      }
+      return val;
+    }
+    function mapColorField(val, toDark) {
+      if (typeof val === 'string') return mapPaletteColor(val, toDark);
+      if (Array.isArray(val)) return val.map(function(item) { return typeof item === 'string' ? mapPaletteColor(item, toDark) : item; });
+      return val;
+    }
     // 注意：relayout 的键必须是相对 figure 根节点的属性路径（如
     // 'paper_bgcolor' / 'font.color'）。带 'layout.' 前缀的写法（旧版
     // bug）在 Plotly v3 会被静默忽略，导致暗色只改了页面背景、
@@ -630,25 +677,80 @@ _PLOTLY_DARK_MODE_SCRIPT = (
       // 标题字体色是显式写死的深色（builder 统一样式），不改它的话暗色下
       // 标题就是"深色字 + 深色底"，实测在密度图/多子图上直接看不见。
       'title.font.color': isDark ? '#e4e4e7' : '#18181b',
-      'legend.bgcolor': isDark ? 'rgba(20, 20, 23, 0.88)' : 'rgba(255, 255, 255, 0.88)',
+      'legend.font.color': isDark ? '#d4d4d8' : '#3f3f46',
+      'legend.bgcolor': 'rgba(0,0,0,0)',
       'legend.bordercolor': isDark ? '#27272c' : '#e4e4e7',
     };
     // 多子图（散点矩阵、密度分面、边缘直方图）的坐标轴是 xaxis/xaxis2/xaxis3…
-    // 只改 xaxis/yaxis 会让其余子图保留浅色网格线，在深色底上出现刺眼白线。
+    // 同步网格线、零线、刻度文字与轴标题文字，消除暗色下深灰字贴黑底。
     Object.keys(plotEl.layout).forEach(function(key) {
       if (!/^[xy]axis[0-9]*$/.test(key)) return;
       update[key + '.gridcolor'] = isDark ? '#27272c' : '#eceef1';
       update[key + '.zerolinecolor'] = isDark ? '#3f3f46' : '#d4d4d8';
+      update[key + '.tickfont.color'] = isDark ? '#a1a1aa' : '#71717a';
+      update[key + '.title.font.color'] = isDark ? '#d4d4d8' : '#3f3f46';
     });
-    // 3D 场景的轴面板/网格/画布背景不在这套 xaxis 规则里，单独跟主题切换，
+    // 注释文字（annotations）亮暗映射，缓存原始亮色以便切回无损还原。
+    if (Array.isArray(plotEl.layout.annotations)) {
+      if (!plotEl.__lightAnnSnapshot) {
+        plotEl.__lightAnnSnapshot = plotEl.layout.annotations.map(function(a) {
+          return {
+            color: (a && a.font && a.font.color) || null,
+            bgcolor: (a && a.bgcolor) || null,
+            bordercolor: (a && a.bordercolor) || null
+          };
+        });
+      }
+      plotEl.__lightAnnSnapshot.forEach(function(snap, idx) {
+        if (snap.color) {
+          update['annotations[' + idx + '].font.color'] = isDark ? mapPaletteColor(snap.color, true) : snap.color;
+        }
+        if (snap.bgcolor && /^rgba?\\(255,\\s*255,\\s*255/i.test(snap.bgcolor) || (snap.bgcolor && /^#f/i.test(snap.bgcolor))) {
+          update['annotations[' + idx + '].bgcolor'] = isDark ? 'rgba(24,24,28,0.88)' : snap.bgcolor;
+        }
+        if (snap.bordercolor && /^#e|^#d/i.test(snap.bordercolor)) {
+          update['annotations[' + idx + '].bordercolor'] = isDark ? '#2e3038' : snap.bordercolor;
+        }
+      });
+    }
+    // 3D 场景的轴面板/网格/画布背景与 3D 标注跟随主题切换，
     // 同时完整保留用户当前拖拽旋转后的 scene.camera。
     if (plotEl.layout.scene) {
       update['scene.bgcolor'] = isDark ? '#141417' : '#ffffff';
       ['xaxis', 'yaxis', 'zaxis'].forEach(function(axis) {
-        update['scene.' + axis + '.backgroundcolor'] = isDark ? '#18181c' : '#f4f4f5';
-        update['scene.' + axis + '.gridcolor'] = isDark ? 'rgba(228,228,231,0.14)' : 'rgba(24,24,27,0.14)';
-        update['scene.' + axis + '.zerolinecolor'] = isDark ? 'rgba(228,228,231,0.24)' : 'rgba(24,24,27,0.24)';
+        var axObj = plotEl.layout.scene[axis] || {};
+        if (axObj.showbackground !== false) {
+          update['scene.' + axis + '.backgroundcolor'] = isDark ? '#18181c' : '#f4f4f5';
+        }
+        update['scene.' + axis + '.gridcolor'] = isDark ? 'rgba(228,228,231,0.14)' : 'rgba(24,24,27,0.12)';
+        update['scene.' + axis + '.zerolinecolor'] = isDark ? 'rgba(228,228,231,0.22)' : 'rgba(24,24,27,0.22)';
+        update['scene.' + axis + '.tickfont.color'] = isDark ? '#a1a1aa' : '#71717a';
+        update['scene.' + axis + '.title.font.color'] = isDark ? '#d4d4d8' : '#3f3f46';
       });
+      if (Array.isArray(plotEl.layout.scene.annotations)) {
+        if (!plotEl.__lightSceneAnn) {
+          plotEl.__lightSceneAnn = plotEl.layout.scene.annotations.map(function(a) {
+            return {
+              color: (a && a.font && a.font.color) || '#18181b',
+              bgcolor: (a && a.bgcolor) || null,
+              bordercolor: (a && a.bordercolor) || null,
+              arrowcolor: (a && a.arrowcolor) || null
+            };
+          });
+        }
+        plotEl.__lightSceneAnn.forEach(function(snap, idx) {
+          update['scene.annotations[' + idx + '].font.color'] = isDark ? mapPaletteColor(snap.color, true) : snap.color;
+          if (snap.bgcolor) {
+            update['scene.annotations[' + idx + '].bgcolor'] = isDark ? 'rgba(20,20,23,0.90)' : snap.bgcolor;
+          }
+          if (snap.bordercolor) {
+            update['scene.annotations[' + idx + '].bordercolor'] = isDark ? mapPaletteColor(snap.bordercolor, true) : snap.bordercolor;
+          }
+          if (snap.arrowcolor) {
+            update['scene.annotations[' + idx + '].arrowcolor'] = isDark ? mapPaletteColor(snap.arrowcolor, true) : snap.arrowcolor;
+          }
+        });
+      }
       try {
         var activeScene = plotEl._fullLayout && plotEl._fullLayout.scene && plotEl._fullLayout.scene._scene;
         if (activeScene && typeof activeScene.getCamera === 'function') {
@@ -657,8 +759,8 @@ _PLOTLY_DARK_MODE_SCRIPT = (
         }
       } catch (_) {}
     }
-    // 地理（geo/geo2…）与极坐标（polar/polar2…）子图背景/网格跟随主题切换，
-    // 避免暗色模式下残留亮色地图底板或白色极坐标盘导致白色刻度不可读。
+    // 地理（geo/geo2…）与极坐标（polar/polar2…）子图背景/网格/文字跟随主题切换，
+    // 避免暗色模式下残留亮色地图底板或深灰极坐标轴名不可读。
     if (!plotEl.__lightSubplotBg) plotEl.__lightSubplotBg = {};
     Object.keys(plotEl.layout).forEach(function(key) {
       if (/^geo[0-9]*$/.test(key) && plotEl.layout[key]) {
@@ -682,8 +784,10 @@ _PLOTLY_DARK_MODE_SCRIPT = (
         update[key + '.bgcolor'] = isDark ? '#141417' : plotEl.__lightSubplotBg[key];
         update[key + '.angularaxis.gridcolor'] = isDark ? '#27272c' : '#eceef1';
         update[key + '.angularaxis.linecolor'] = isDark ? '#3f3f46' : '#d4d4d8';
+        update[key + '.angularaxis.tickfont.color'] = isDark ? '#d4d4d8' : '#3f3f46';
         update[key + '.radialaxis.gridcolor'] = isDark ? '#27272c' : '#eceef1';
         update[key + '.radialaxis.linecolor'] = isDark ? '#3f3f46' : '#d4d4d8';
+        update[key + '.radialaxis.tickfont.color'] = isDark ? '#a1a1aa' : '#71717a';
       }
     });
     // 图内按钮（主体尺度/全量视图、显示抽样原始点）是显式写死的浅色底 + 深色字，
@@ -694,14 +798,57 @@ _PLOTLY_DARK_MODE_SCRIPT = (
       update['updatemenus[' + index + '].font.color'] = isDark ? '#e4e4e7' : '#18181b';
     });
     Plotly.relayout(plotEl, update);
-    // 密度视图（大数据散点聚合）的档位色板随主题切换：浅色主题下低档是
-    // 近白浅蓝、暗色主题下低档是深蓝——同一颜色在两种主题下必须代表同一
-    // 档记录数，所以两套色标由图对象带过来，这里只做替换不做重新分档。
-    // restyle 的 colorscale 必须包一层数组（值数组按 trace 展开），否则
-    // plotly.js 会把 [[pos, color], ...] 误读成"每个 trace 一个色标"。
+    // 系列颜色与文本标签亮暗双射提亮（同步统一色板 + 暗底深灰字提亮），缓存初始亮色快照以便无损还原。
+    if (!plotEl.__lightTraceColors && Array.isArray(plotEl.data)) {
+      plotEl.__lightTraceColors = plotEl.data.map(function(tr) {
+        return {
+          type: tr.type || '',
+          lineColor: tr.line && tr.line.color,
+          markerColor: tr.marker && tr.marker.color,
+          markerLineColor: tr.marker && tr.marker.line && tr.marker.line.color,
+          textfontColor: tr.textfont && tr.textfont.color,
+          incColor: tr.increasing && tr.increasing.marker && tr.increasing.marker.color,
+          decColor: tr.decreasing && tr.decreasing.marker && tr.decreasing.marker.color,
+          totColor: tr.totals && tr.totals.marker && tr.totals.marker.color,
+          nodeColor: tr.node && tr.node.color
+        };
+      });
+    }
+    if (Array.isArray(plotEl.__lightTraceColors)) {
+      plotEl.__lightTraceColors.forEach(function(snap, idx) {
+        var patch = {};
+        var hasChange = false;
+        if (snap.lineColor != null) {
+          var nl = isDark ? mapColorField(snap.lineColor, true) : snap.lineColor;
+          if (nl !== snap.lineColor || !isDark) { patch['line.color'] = [nl]; hasChange = true; }
+        }
+        if (snap.markerColor != null && snap.type !== 'surface' && snap.type !== 'heatmap') {
+          var nm = isDark ? mapColorField(snap.markerColor, true) : snap.markerColor;
+          if (nm !== snap.markerColor || !isDark) { patch['marker.color'] = [nm]; hasChange = true; }
+        }
+        if (snap.markerLineColor != null && snap.type !== 'surface') {
+          var nml = isDark ? mapColorField(snap.markerLineColor, true) : snap.markerLineColor;
+          if (nml !== snap.markerLineColor || !isDark) { patch['marker.line.color'] = [nml]; hasChange = true; }
+        }
+        if (snap.textfontColor != null) {
+          var nt = isDark ? mapColorField(snap.textfontColor, true) : snap.textfontColor;
+          if (nt !== snap.textfontColor || !isDark) { patch['textfont.color'] = [nt]; hasChange = true; }
+        }
+        if (snap.incColor != null) { patch['increasing.marker.color'] = [isDark ? mapColorField(snap.incColor, true) : snap.incColor]; hasChange = true; }
+        if (snap.decColor != null) { patch['decreasing.marker.color'] = [isDark ? mapColorField(snap.decColor, true) : snap.decColor]; hasChange = true; }
+        if (snap.totColor != null) { patch['totals.marker.color'] = [isDark ? mapColorField(snap.totColor, true) : snap.totColor]; hasChange = true; }
+        if (snap.nodeColor != null) { patch['node.color'] = [isDark ? mapColorField(snap.nodeColor, true) : snap.nodeColor]; hasChange = true; }
+        if (hasChange) {
+          try { Plotly.restyle(plotEl, patch, [idx]); } catch (_) {}
+        }
+      });
+    }
+    // 密度视图与常规热力图（meta.theme_colorscales）的色标随主题切换。
     var densityMeta = plotEl.layout && plotEl.layout.meta && plotEl.layout.meta.density_view;
-    if (densityMeta && densityMeta.colorscales) {
-      var bandScale = isDark ? densityMeta.colorscales.dark : densityMeta.colorscales.light;
+    var themeScales = plotEl.layout && plotEl.layout.meta && plotEl.layout.meta.theme_colorscales;
+    var activeScalePair = (densityMeta && densityMeta.colorscales) || themeScales || null;
+    if (activeScalePair) {
+      var bandScale = isDark ? activeScalePair.dark : activeScalePair.light;
       var heatmapIndexes = [];
       for (var i = 0; i < plotEl.data.length; i++) {
         if (plotEl.data[i].type === 'heatmap') heatmapIndexes.push(i);
@@ -744,6 +891,10 @@ _PLOTLY_DARK_MODE_SCRIPT = (
 })();
 </script>
 """
+    .replace("__PL_LP_JSON__", str([c.lower() for c in (*CHART_COLORS_LIGHT, SEMANTIC_NEGATIVE_LIGHT)]).replace("'", '"'))
+    .replace("__PL_DP_JSON__", str([c.lower() for c in (*CHART_COLORS_DARK, SEMANTIC_NEGATIVE_DARK)]).replace("'", '"'))
+    .replace("__PL_LR_JSON__", str([hex_to_rgba_prefix(c) for c in (*CHART_COLORS_LIGHT, SEMANTIC_NEGATIVE_LIGHT)]).replace("'", '"'))
+    .replace("__PL_DR_JSON__", str([hex_to_rgba_prefix(c) for c in (*CHART_COLORS_DARK, SEMANTIC_NEGATIVE_DARK)]).replace("'", '"'))
     + _PLOTLY_GL_REFRESH_SCRIPT
 )
 
@@ -1002,10 +1153,15 @@ def _render_plotly_html(
         "font-size:13px;line-height:1.75;color:#4a4a52;max-height:160px;overflow-y:auto}"
         ".plotly-interpretation-title{font-size:12px;color:#606069;font-weight:600;"
         "margin-bottom:6px;letter-spacing:0.5px}"
-        # 暗色模式：数据解读卡片随 tokens.css 曜石黑换肤（iframe 文档由 chart-theme-bridge 设置 data-theme）。
+        # 暗色模式：数据解读卡片随 tokens.css 曜石黑换肤（兼容 data-theme 与 prefers-color-scheme）。
         "html[data-theme='dark'] .plotly-interpretation{border-top-color:#27272c;"
         "background:#141417;color:#b4b4be}"
         "html[data-theme='dark'] .plotly-interpretation-title{color:#90909b}"
+        "@media(prefers-color-scheme:dark){"
+        "html:not([data-theme='light']) .plotly-interpretation{border-top-color:#27272c;"
+        "background:#141417;color:#b4b4be}"
+        "html:not([data-theme='light']) .plotly-interpretation-title{color:#90909b}"
+        "}"
     )
     if full_page:
         body = (
