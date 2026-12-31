@@ -248,10 +248,16 @@ def frontend_app(full_path: str) -> Response:
         # 调用 FileResponse 触发 500。API 路由不受影响（已在 catch-all 之前匹配）。
         raise HTTPException(status_code=404, detail="Not found")
     raw_path = dist / full_path
-    if raw_path.is_symlink():
-        raise HTTPException(status_code=404, detail="Not found")
-    dist_resolved = dist.resolve()
-    requested = raw_path.resolve()
+    try:
+        if raw_path.is_symlink():
+            raise HTTPException(status_code=404, detail="Not found")
+        dist_resolved = dist.resolve()
+        requested = raw_path.resolve()
+    except OSError:
+        # 超长文件名等畸形路径（扫描器把代码片段当 URL）会让 is_symlink()/resolve() 抛
+        # OSError（ENAMETOOLONG 不在 pathlib 的忽略列表里）。这类请求等价于"文件不存在"，
+        # 按 404 处理而不是让 traceback 冒成 500。HTTPException 不是 OSError 子类，不受影响。
+        raise HTTPException(status_code=404, detail="Not found") from None
     if dist_resolved in requested.parents and requested.is_file():
         rel_posix = requested.relative_to(dist_resolved).as_posix()
         if rel_posix == "index.html":

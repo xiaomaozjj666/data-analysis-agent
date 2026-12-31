@@ -601,6 +601,45 @@ def test_frontend_catchall_404_when_dist_missing(monkeypatch):
     assert client.get("/api/not-a-real-endpoint").status_code == 404
 
 
+def test_frontend_catchall_404_when_path_lookup_raises_oserror(tmp_path, monkeypatch):
+    """回归保护：畸形超长路径让 ``Path.is_symlink()`` / ``Path.resolve()`` 抛 ``OSError``
+    （ENAMETOOLONG）时，catch-all 必须返回 404 而不是 500。
+
+    线上实测（2026-12-16 扫描）：扫描器把 JS 代码片段当 ``/assets/`` 路径请求，
+    ``raw_path.resolve()`` 抛 ``OSError: [Errno 36] File name too long``，未捕获 → 500
+    并刷整页 traceback。这类请求等价于"文件不存在"，应按 404 处理。
+    用 monkeypatch 触发，不依赖平台对超长文件名的具体行为。
+    """
+    import errno
+
+    from fastapi.testclient import TestClient
+
+    from data_agent import api
+
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>spa</html>", encoding="utf-8")
+    (dist / "assets" / "app-abc123.js").write_text("console.log(1)", encoding="utf-8")
+    monkeypatch.setattr(api, "frontend_dist", dist)
+    client = TestClient(api.app, raise_server_exceptions=False)
+    long_name = "a" * 300
+    real_resolve = api.Path.resolve
+
+    def raise_enametoolong(self, *args, **kwargs):
+        raise OSError(errno.ENAMETOOLONG, "File name too long")
+
+    # resolve() 抛 OSError：/assets/* 畸形路径 404（不回退 SPA、不 500），其他路径同样 404
+    monkeypatch.setattr(api.Path, "resolve", raise_enametoolong)
+    assert client.get(f"/assets/{long_name}.js").status_code == 404
+    assert client.get(f"/{long_name}").status_code == 404
+
+    # is_symlink() 对超长文件名同样会抛 OSError（不在 Path 的忽略列表里），也必须 404
+    monkeypatch.setattr(api.Path, "resolve", real_resolve)
+    monkeypatch.setattr(api.Path, "is_symlink", raise_enametoolong)
+    assert client.get(f"/assets/{long_name}.js").status_code == 404
+    assert client.get("/assets/app-abc123.js").status_code == 404
+
+
 def test_resolve_frontend_dist_prefers_env(tmp_path, monkeypatch):
     """Docker / Render 显式配置的 DATA_AGENT_STATIC_DIR 必须优先于路径推算。"""
     from data_agent import api
