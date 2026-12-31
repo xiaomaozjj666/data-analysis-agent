@@ -2,7 +2,13 @@
 import "@testing-library/jest-dom/vitest";
 import { render, waitFor } from "@testing-library/react";
 
-import EChartThumb, { boostForDark, formatCompact, simplifyForThumb, stripFunctions } from "../EChartThumb";
+import EChartThumb, {
+  boostForDark,
+  formatCompact,
+  simplifyForThumb,
+  stripDenseLabels,
+  stripFunctions,
+} from "../EChartThumb";
 
 // jsdom 没有 ResizeObserver（与 PlotlyThumb 测试同样处理）
 class ResizeObserverMock {
@@ -1070,5 +1076,104 @@ describe("EChartThumb component", () => {
     const sk = (sankey.series as Array<Record<string, unknown>>)[0];
     expect((sk.label as Record<string, unknown>).show).toBe(false);
     expect((sk.label as Record<string, unknown>).color).toBe("#d4d4d8");
+  });
+
+  it("剥离热力图单元格级 data[i].label、不撑大圆点 markPoint、隐藏对象型系列 markLine 及易裁切标注", () => {
+    // 1. 热力图单元格级 label 必须被 stripDenseLabels 彻底剥离
+    const hm = {
+      series: [
+        {
+          type: "heatmap",
+          label: { show: true },
+          data: [
+            { value: [0, 0, 16], label: { show: true, formatter: "16%" } },
+            [1, 0, 20],
+          ],
+        },
+      ],
+    };
+    stripDenseLabels(hm);
+    expect(hm.series[0].label).toBeUndefined();
+    expect(hm.series[0].data[0]).toEqual({ value: [0, 0, 16] });
+
+    // 2. circle markPoint 不应被反向放大为 20px 红球；boundaryGap=false 时 X 轴首尾刻度贴边对齐
+    const lineOpt = simplifyForThumb(
+      {
+        xAxis: { type: "category", boundaryGap: false, data: ["11-10 00:00", "11-11 00:00"] },
+        yAxis: { type: "value" },
+        series: [
+          {
+            type: "line",
+            data: [100, 3634.7],
+            label: { show: true, position: "top" },
+            markPoint: {
+              symbol: "circle",
+              symbolSize: 8,
+              label: { show: true, fontSize: 11, distance: 10 },
+              data: [{ type: "max", name: "峰值" }],
+            },
+          },
+        ],
+      },
+      false,
+    );
+    const xLbl = (lineOpt.xAxis as { axisLabel: Record<string, unknown> }).axisLabel;
+    expect(xLbl.alignMinLabel).toBe("left");
+    expect(xLbl.alignMaxLabel).toBe("right");
+    const ls = (lineOpt.series as Array<Record<string, unknown>>)[0];
+    expect((ls.label as { show: boolean }).show).toBe(false);
+    expect((ls.markPoint as { symbolSize: number }).symbolSize).toBe(6);
+
+    // 3. 对象型数据的柱状图 / 箱线图仍必须隐藏 markLine 文字；横向条形图隐藏易溢出右侧标签；密集旋转 X 轴归零水平
+    const barOpt = simplifyForThumb(
+      {
+        xAxis: { type: "value" },
+        yAxis: { type: "category", data: ["A", "B"] },
+        series: [
+          {
+            type: "bar",
+            label: { show: true, position: "right" },
+            markLine: {
+              label: { show: true, formatter: "均值" },
+              data: [{ xAxis: 50, label: { show: true } }],
+            },
+            data: [{ value: 80, label: { show: true, formatter: "$80k" } }],
+          },
+        ],
+      },
+      false,
+    );
+    const bs = (barOpt.series as Array<Record<string, unknown>>)[0];
+    expect((bs.label as { show: boolean }).show).toBe(false);
+    expect((bs.data as Array<Record<string, unknown>>)[0].label).toBeUndefined();
+    expect(((bs.markLine as Record<string, unknown>).label as { show: boolean }).show).toBe(false);
+
+    const denseX = simplifyForThumb(
+      {
+        xAxis: {
+          type: "category",
+          data: Array.from({ length: 15 }, (_, i) => `${i * 2}-${i * 2 + 2}天`),
+          axisLabel: { interval: 0, rotate: 28 },
+        },
+        yAxis: { type: "value" },
+        series: [{ type: "bar", data: [{ value: 10 }], markLine: { data: [{ xAxis: 4, label: { show: true } }] } }],
+      },
+      false,
+    );
+    expect((denseX.xAxis as { axisLabel: { rotate: number; interval: string } }).axisLabel.rotate).toBe(0);
+    expect((denseX.xAxis as { axisLabel: { interval: string } }).axisLabel.interval).toBe("auto");
+
+    // 4. 多表盘 KPI 缩略卡剥离富文本次行副标题，避免压住圆弧
+    const multiGauge = simplifyForThumb(
+      {
+        series: [
+          { type: "gauge", detail: { formatter: "{val|{value}%}\n{sub|较对照组 +35pp}" }, data: [{ value: 54 }] },
+          { type: "gauge", detail: { formatter: "{val|{value}%}\n{sub|目标 ≥85%}" }, data: [{ value: 98.9 }] },
+        ],
+      },
+      false,
+    );
+    const g0 = (multiGauge.series as Array<Record<string, unknown>>)[0];
+    expect((g0.detail as { formatter: string }).formatter).toBe("{val|{value}%}");
   });
 });

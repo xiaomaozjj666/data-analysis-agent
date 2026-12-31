@@ -553,7 +553,11 @@ function simplifyForThumb(
     };
   }
 
-  const ax = (axis: unknown): unknown => {
+  const firstXAxis = Array.isArray(output.xAxis) ? asRecord(output.xAxis[0]) : asRecord(output.xAxis);
+  const firstYAxis = Array.isArray(output.yAxis) ? asRecord(output.yAxis[0]) : asRecord(output.yAxis);
+  const isHorizontalBarLayout = firstXAxis?.type === "value" && firstYAxis?.type === "category";
+
+  const ax = (axis: unknown, isXAxis: boolean): unknown => {
     if (!axis || typeof axis !== "object") return axis;
     const a: Record<string, unknown> = { ...(axis as Record<string, unknown>) };
     delete a.name;
@@ -569,6 +573,19 @@ function simplifyForThumb(
     };
     if (label.interval === 0 || label.interval === "0") {
       label.interval = "auto";
+    }
+    if (isXAxis) {
+      // 密集类目（>8 项）在缩略卡内强制旋转会绕过 hideOverlap 导致斜字挤成一团，归零水平让 auto 稀疏排布
+      if (Array.isArray(a.data) && a.data.length > 8 && typeof label.rotate === "number" && label.rotate !== 0) {
+        label.rotate = 0;
+      }
+      // 无留白或密集（>8 项）水平类目 X 轴首尾刻度贴齐左右边界，避免长时间戳首刻度向左探出与 Y 轴 0 叠字、末刻度向右裁切
+      const isDenseHorizontal =
+        Array.isArray(a.data) && a.data.length > 8 && (!label.rotate || label.rotate === 0);
+      if (a.boundaryGap === false || isDenseHorizontal) {
+        label.alignMinLabel = "left";
+        label.alignMaxLabel = "right";
+      }
     }
     a.axisLabel = label;
     const rawAxisLine = asRecord(a.axisLine);
@@ -591,11 +608,12 @@ function simplifyForThumb(
   };
   // 密度图没有可读的轴（分箱坐标在 209×131 里读不出数值），轴名/刻度/分隔线
   // 一律去掉，只留格子的颜色分布
-  const axisMapper = density ? densityAxis : ax;
-  if (Array.isArray(output.xAxis)) output.xAxis = output.xAxis.map(axisMapper);
-  else if (output.xAxis) output.xAxis = axisMapper(output.xAxis);
-  if (Array.isArray(output.yAxis)) output.yAxis = output.yAxis.map(axisMapper);
-  else if (output.yAxis) output.yAxis = axisMapper(output.yAxis);
+  const mapXAxis = (axis: unknown) => (density ? densityAxis(axis) : ax(axis, true));
+  const mapYAxis = (axis: unknown) => (density ? densityAxis(axis) : ax(axis, false));
+  if (Array.isArray(output.xAxis)) output.xAxis = output.xAxis.map(mapXAxis);
+  else if (output.xAxis) output.xAxis = mapXAxis(output.xAxis);
+  if (Array.isArray(output.yAxis)) output.yAxis = output.yAxis.map(mapYAxis);
+  else if (output.yAxis) output.yAxis = mapYAxis(output.yAxis);
 
   // 3D 轴（xAxis3D 等）：echarts-gl 缺省会把 undefined name 回填成 "X"/"Y"/"Z"，
   // 且透视投影下三条 3D 轴的刻度数字在缩略图里必然在角落撞车叠字（如 205/0、0..7 糊成一片）。
@@ -813,7 +831,7 @@ function simplifyForThumb(
           s.symbolSize = 6;
         }
       } else if (type === "line") {
-        // 折线图收细节点半径（<=4）与线宽（<=2.0），保持全宽缩略图利落精密
+        // 折线图收细节点半径（<=4）与线宽（<=2.0），并隐藏缩略卡内易在顶边裁切的逐点数值标签（如帕累托 100%）
         if (typeof s.symbolSize === "number" && Number.isFinite(s.symbolSize)) {
           s.symbolSize = Math.min(s.symbolSize, 4);
         } else if (s.symbolSize === undefined && s.showSymbol !== false) {
@@ -822,6 +840,33 @@ function simplifyForThumb(
         const lineStyle = asRecord(s.lineStyle);
         if (lineStyle && typeof lineStyle.width === "number" && lineStyle.width > 2.0) {
           s.lineStyle = { ...lineStyle, width: 2.0 };
+        }
+        if (s.label && typeof s.label === "object") {
+          s.label = { ...(s.label as Record<string, unknown>), show: false };
+        }
+        if (Array.isArray(s.data)) {
+          s.data = s.data.map((entry) => {
+            const rec = asRecord(entry);
+            if (!rec || !("label" in rec)) return entry;
+            const copy = { ...rec };
+            delete copy.label;
+            return copy;
+          });
+        }
+      } else if (type === "bar" && isHorizontalBarLayout) {
+        // 横向条形图右侧长标签（如 "$31.8k (-7.0%)"）在缩略卡内极易超出右边界裁切；
+        // 隐藏条形旁注，保留完整悬停读数与全屏标签。
+        if (s.label && typeof s.label === "object") {
+          s.label = { ...(s.label as Record<string, unknown>), show: false };
+        }
+        if (Array.isArray(s.data)) {
+          s.data = s.data.map((entry) => {
+            const rec = asRecord(entry);
+            if (!rec || !("label" in rec)) return entry;
+            const copy = { ...rec };
+            delete copy.label;
+            return copy;
+          });
         }
       } else if (type === "heatmap") {
         // 1. 抑制热力图悬停阴影外溢（shadowBlur: 0），防止悬停边缘单元格时在矩阵外凸出黑块；
@@ -922,11 +967,17 @@ function simplifyForThumb(
           color: textColor,
         };
         const detail = asRecord(s.detail) ?? {};
-        s.detail = {
+        const nextDetail: Record<string, unknown> = {
           ...detail,
           fontSize: isMulti ? 10 : 12,
-          offsetCenter: isMulti ? [0, "6%"] : [0, "18%"],
+          offsetCenter: isMulti ? [0, "4%"] : [0, "18%"],
         };
+        // 多表盘缩略卡内剥离富文本次行副标题（如 "{val|54%}\n{sub|较对照组 +35.2pp}"），
+        // 仅保留居中核心 KPI 数字，彻底避免次行文字压在仪表盘底部圆弧上。
+        if (isMulti && typeof detail.formatter === "string" && detail.formatter.includes("\n")) {
+          nextDetail.formatter = detail.formatter.split("\n")[0];
+        }
+        s.detail = nextDetail;
         s.axisLabel = { show: false };
         s.axisTick = { show: false };
         s.splitLine = { show: false };
@@ -992,17 +1043,54 @@ function simplifyForThumb(
       const data = Array.isArray(s.data) ? s.data : [];
       const nums: number[] = [];
       for (const v of data) {
-        const n = typeof v === "number" ? v : Array.isArray(v) ? v[v.length - 1] : NaN;
-        if (Number.isFinite(n)) nums.push(n);
+        let rawVal: unknown = v;
+        if (v && typeof v === "object" && !Array.isArray(v) && "value" in (v as Record<string, unknown>)) {
+          rawVal = (v as Record<string, unknown>).value;
+        }
+        const n = typeof rawVal === "number" ? rawVal : Array.isArray(rawVal) ? rawVal[rawVal.length - 1] : NaN;
+        if (Number.isFinite(n)) nums.push(n as number);
       }
+
+      // 无论数据项是裸数还是对象型（bar/boxplot），缩略卡一律隐藏 markLine 文字，防止在顶边/右边被裁切
+      const markLine = s.markLine as Record<string, unknown> | undefined;
+      if (markLine && typeof markLine === "object" && Array.isArray(markLine.data)) {
+        const avg = nums.length > 0 ? nums.reduce((a, b) => a + b, 0) / nums.length : NaN;
+        markLine.label = { ...(asRecord(markLine.label) ?? {}), show: false };
+        for (const mlItem of markLine.data) {
+          if (mlItem && typeof mlItem === "object") {
+            const it = mlItem as Record<string, unknown>;
+            if (it.type === "average" && Number.isFinite(avg)) {
+              it.label = { ...((it.label as Record<string, unknown> | undefined) ?? {}), show: false, formatter: `均值 ${formatCompact(avg)}` };
+            } else if (it.label && typeof it.label === "object") {
+              it.label = { ...(it.label as Record<string, unknown>), show: false };
+            }
+          }
+        }
+      }
+
       if (nums.length === 0) continue;
       const markPoint = s.markPoint as Record<string, unknown> | undefined;
       if (markPoint && typeof markPoint === "object") {
-        markPoint.symbolSize = 20;
+        // 仅缩小超大 pin 大头针（<=20），绝不把本就很精致的小圆点/菱形（如 8px）反向撑大成 20px 巨球！
+        const mpSym = typeof markPoint.symbol === "string" ? markPoint.symbol : "pin";
+        const rawMpSize =
+          typeof markPoint.symbolSize === "number" && Number.isFinite(markPoint.symbolSize)
+            ? markPoint.symbolSize
+            : 20;
+        const isCompactMarker = ["circle", "diamond", "rect", "roundRect", "triangle"].includes(mpSym);
+        markPoint.symbolSize = isCompactMarker ? Math.min(rawMpSize, 6) : Math.min(rawMpSize, 20);
+        if (markPoint.label && typeof markPoint.label === "object") {
+          const mpLbl = markPoint.label as Record<string, unknown>;
+          markPoint.label = {
+            ...mpLbl,
+            fontSize: Math.min(typeof mpLbl.fontSize === "number" ? mpLbl.fontSize : 9, 9),
+            distance: Math.min(typeof mpLbl.distance === "number" ? mpLbl.distance : 4, 4),
+          };
+        }
         if (Array.isArray(markPoint.data)) {
-          for (const item of markPoint.data) {
-            if (!item || typeof item !== "object") continue;
-            const it = item as Record<string, unknown>;
+          for (const mpItem of markPoint.data) {
+            if (!mpItem || typeof mpItem !== "object") continue;
+            const it = mpItem as Record<string, unknown>;
             const val = it.type === "max" ? Math.max(...nums) : it.type === "min" ? Math.min(...nums) : undefined;
             if (val !== undefined) {
               it.label = { ...((it.label as Record<string, unknown> | undefined) ?? {}), formatter: formatCompact(val as number) };
@@ -1010,22 +1098,6 @@ function simplifyForThumb(
           }
         }
         gridTop = Math.max(gridTop, 24);
-      }
-      const markLine = s.markLine as Record<string, unknown> | undefined;
-      if (markLine && typeof markLine === "object" && Array.isArray(markLine.data)) {
-        const avg = nums.reduce((a, b) => a + b, 0) / nums.length;
-        // 缩略卡内隐藏过大的阈值/SLA 参考线标注文字，避免盖住峰值曲线；保留清晰的虚线参考线
-        markLine.label = { ...(asRecord(markLine.label) ?? {}), show: false };
-        for (const item of markLine.data) {
-          if (item && typeof item === "object") {
-            const it = item as Record<string, unknown>;
-            if (it.type === "average") {
-              it.label = { ...((it.label as Record<string, unknown> | undefined) ?? {}), show: false, formatter: `均值 ${formatCompact(avg)}` };
-            } else if (it.label && typeof it.label === "object") {
-              it.label = { ...(it.label as Record<string, unknown>), show: false };
-            }
-          }
-        }
       }
     }
   }
@@ -1096,16 +1168,25 @@ function hasGlSeries(option: Record<string, unknown>): boolean {
   });
 }
 
-// 迷你图渲染前精简布局。热力图全量格子数值 label 在 209×131
-// 小卡里会全部挤成文字块，剥离 series.label 只保留颜色编码。
+// 迷你图渲染前精简布局。热力图全量格子数值 label（含 series.label 与每个单元格
+// 对象上的 data[i].label）在窄缩略卡里会挤成重叠文字块，彻底剥离只保留颜色编码。
 function stripDenseLabels(option: Record<string, unknown>): void {
   const series = option.series;
   if (!Array.isArray(series)) return;
   for (const item of series) {
     if (typeof item !== "object" || item === null) continue;
-    const type = (item as { type?: unknown }).type;
-    if (type === "heatmap") {
-      delete (item as { label?: unknown }).label;
+    const s = item as Record<string, unknown>;
+    if (s.type === "heatmap") {
+      delete s.label;
+      if (Array.isArray(s.data)) {
+        s.data = s.data.map((cell) => {
+          const rec = asRecord(cell);
+          if (!rec || !("label" in rec)) return cell;
+          const copy = { ...rec };
+          delete copy.label;
+          return copy;
+        });
+      }
     }
   }
 }
@@ -1269,4 +1350,4 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
 });
 
 export default EChartThumb;
-export { simplifyForThumb, stripFunctions, boostForDark, formatCompact };
+export { simplifyForThumb, stripDenseLabels, stripFunctions, boostForDark, formatCompact };
