@@ -10,6 +10,9 @@ services:
     plan: free
     buildCommand: |
       cd frontend && npm ci && npm run build && cd ..
+      mkdir -p .bundles \
+        && cp frontend/node_modules/echarts/dist/echarts.min.js .bundles/echarts.min.js \
+        && cp frontend/node_modules/echarts-gl/dist/echarts-gl.min.js .bundles/echarts-gl.min.js
       pip install --no-cache-dir "uv==0.14.0" \
         && uv export --frozen --no-dev --extra pdf --no-emit-project --no-hashes -o /tmp/requirements.lock \
         && pip install --no-cache-dir -r /tmp/requirements.lock \
@@ -35,6 +38,8 @@ services:
         value: /var/data/runs
       - key: DATA_AGENT_STATIC_DIR
         value: frontend/dist
+      - key: DATA_AGENT_BUNDLE_CACHE_DIR
+        value: .bundles
       - key: DATA_AGENT_CORS_ORIGINS
         value: "https://jjz68.cn,https://data-analysis-agent-wikz.onrender.com"
       - key: APP_ACCESS_TOKEN

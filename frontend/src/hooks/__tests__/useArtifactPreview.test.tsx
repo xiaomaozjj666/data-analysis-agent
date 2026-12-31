@@ -15,7 +15,10 @@ vi.mock("../../utils/api", async (importOriginal) => {
   return { ...actual, api: (...args: unknown[]) => apiMock(...args) };
 });
 
-import useArtifactPreview from "../useArtifactPreview";
+import useArtifactPreview, {
+  isValidPreviewHtml,
+  preparePreviewHtml,
+} from "../useArtifactPreview";
 import { useUIStore } from "../../store/useUIStore";
 import { useSessionStore } from "../../store/useSessionStore";
 import { useErrorStore } from "../../store/useErrorStore";
@@ -90,6 +93,7 @@ let clickSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   apiMock.mockReset();
   resetStores();
+  delete document.documentElement.dataset.theme;
   clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 });
 
@@ -143,7 +147,7 @@ describe("useArtifactPreview 打开预览", () => {
     expect(useUIStore.getState().previewLoading).toBe(false);
   });
 
-  it("二次打开带 ETag 条件请求，304 时复用缓存且不重新解析正文", async () => {
+  it("二次打开带 ETag 条件请求，304 时复用缓存、按当前主题预写 data-theme 并由 iframe onLoad 平滑收尾", async () => {
     const first = htmlResponse({ etag: '"abc"' });
     const second = htmlResponse({ status: 304, text: "should-not-be-read" });
     const secondText = vi.spyOn(second, "text");
@@ -151,6 +155,43 @@ describe("useArtifactPreview 打开预览", () => {
       .fn()
       .mockResolvedValueOnce(first)
       .mockResolvedValueOnce(second);
+    vi.stubGlobal("fetch", fetchMock);
+    const item = chart();
+    const { result } = renderHook(() => useArtifactPreview());
+
+    document.documentElement.dataset.theme = "light";
+    await act(async () => {
+      await result.current.openArtifactPreview(item);
+    });
+    expect(useUIStore.getState().previewHtml).toContain('<html data-theme="light">');
+    act(() => result.current.onPreviewIframeLoaded());
+    act(() => result.current.closeArtifactPreview());
+
+    // 切换为暗色后再次打开同一图表：304 命中缓存但应重新预写 data-theme="dark"，
+    // 并保持骨架屏覆盖直到 iframe onLoad 调用 onPreviewIframeLoaded。
+    document.documentElement.dataset.theme = "dark";
+    await act(async () => {
+      await result.current.openArtifactPreview(item);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(init.headers).toMatchObject({ "If-None-Match": '"abc"' });
+    expect(secondText).not.toHaveBeenCalled();
+    expect(useUIStore.getState().previewHtml).toContain('<html data-theme="dark">');
+    expect(useUIStore.getState().previewHtml).toContain("chart-error");
+    expect(useUIStore.getState().previewLoading).toBe(true);
+
+    act(() => result.current.onPreviewIframeLoaded());
+    expect(useUIStore.getState().previewLoading).toBe(false);
+  });
+
+  it("304 命中缓存时若 iframe 8 秒未触发 onLoad，同样触发兜底超时；onPreviewIframeLoaded 可清除超时", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(htmlResponse({ etag: '"t1"' }))
+      .mockResolvedValueOnce(htmlResponse({ status: 304, text: "" }));
     vi.stubGlobal("fetch", fetchMock);
     const item = chart();
     const { result } = renderHook(() => useArtifactPreview());
@@ -164,13 +205,13 @@ describe("useArtifactPreview 打开预览", () => {
     await act(async () => {
       await result.current.openArtifactPreview(item);
     });
+    expect(useUIStore.getState().previewLoading).toBe(true);
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
-    expect(init.headers).toMatchObject({ "If-None-Match": '"abc"' });
-    expect(secondText).not.toHaveBeenCalled();
-    expect(useUIStore.getState().previewHtml).toContain("chart-error");
+    act(() => {
+      vi.advanceTimersByTime(8000);
+    });
     expect(useUIStore.getState().previewLoading).toBe(false);
+    expect(useUIStore.getState().previewError).toContain("图表加载超时");
   });
 
   it("304 但没有缓存时按无效文档处理并提示重新生成", async () => {
@@ -378,7 +419,7 @@ describe("useArtifactPreview 图表运行时错误与缓存", () => {
     expect(init.headers).not.toHaveProperty("If-None-Match");
   });
 
-  it("已含 chart-error / chart-theme-bridge / chart-click-bridge 标记的历史 HTML 不会被重复注入", async () => {
+  it("已含 chart-error / chart-theme-bridge / chart-click-bridge 标记的历史 HTML 不会被重复注入，并按当前主题写入 data-theme", async () => {
     const prepared = VALID_HTML.replace(
       "<head>",
       "<head><script>/*chart-error*/</script><script>/*chart-theme-bridge*/</script><script>/*chart-click-bridge*/</script>",
@@ -390,7 +431,51 @@ describe("useArtifactPreview 图表运行时错误与缓存", () => {
       await result.current.openArtifactPreview(chart());
     });
 
-    expect(useUIStore.getState().previewHtml).toBe(prepared);
+    const out = useUIStore.getState().previewHtml;
+    expect(out).toBe(prepared.replace("<html>", '<html data-theme="light">'));
+    expect(out.match(/chart-error/g)).toHaveLength(1);
+    expect(out.match(/chart-theme-bridge/g)).toHaveLength(1);
+    expect(out.match(/chart-click-bridge/g)).toHaveLength(1);
+    // 已含相同 data-theme 与全部桥接标记时二次处理原样返回（零拷贝）
+    expect(preparePreviewHtml(out, "light")).toBe(out);
+  });
+});
+
+describe("preparePreviewHtml 与 isValidPreviewHtml 大体积单遍优化", () => {
+  it("大体积文档（>256KB）在单遍头部拼接中预写/覆写 data-theme，并识别尾部 chart-error 避免重复注入", () => {
+    const bigBundle = "/*plotly-inline*/" + "a".repeat(300_000);
+    const largeHtml =
+      `<!doctype html><html lang="zh-CN"><head><script>${bigBundle}</script></head>` +
+      `<body><div class="plotly-graph-div"></div><script>Plotly.newPlot('p',[],{});` +
+      `/*chart-error*/</script></body></html>`;
+
+    expect(isValidPreviewHtml(largeHtml)).toBe(true);
+
+    document.documentElement.dataset.theme = "dark";
+    const darkOut = preparePreviewHtml(largeHtml);
+    expect(darkOut.slice(0, 120)).toContain('<html data-theme="dark" lang="zh-CN">');
+    expect(darkOut.slice(0, 4096)).toContain("chart-theme-bridge");
+    expect(darkOut.slice(0, 4096)).toContain("chart-click-bridge");
+    // 尾部已有 chart-error：头部不应重复注入 chart-error 上报脚本
+    expect(darkOut.slice(0, 4096)).not.toContain("chart-error");
+    expect(darkOut.length).toBeGreaterThan(300_000);
+
+    // 切回浅色时原地覆写 data-theme 属性且不重复注入桥接脚本
+    const lightOut = preparePreviewHtml(darkOut, "light");
+    expect(lightOut.slice(0, 120)).toContain('<html data-theme="light" lang="zh-CN">');
+    expect(lightOut.slice(0, 4096).match(/chart-theme-bridge/g)).toHaveLength(1);
+    expect(lightOut.slice(0, 4096).match(/chart-click-bridge/g)).toHaveLength(1);
+  });
+
+  it("大体积文档校验：首尾相对 <script src> 被拒绝，中部 Plotly.newPlot 回退扫描通过", () => {
+    const pad = "x".repeat(280_000);
+    const badHead = `<!doctype html><html><head><script src="plotly.min.js"></script></head><body>${pad}<script>Plotly.newPlot()</script></body></html>`;
+    const badTail = `<!doctype html><html><head><title>t</title></head><body>${pad}<script>Plotly.newPlot()</script><script src="extra.js"></script></body></html>`;
+    const midMarker = `<!doctype html><html><head><title>t</title></head><body><script>Plotly.newPlot('p',[],{});</script>${pad}</body></html>`;
+
+    expect(isValidPreviewHtml(badHead)).toBe(false);
+    expect(isValidPreviewHtml(badTail)).toBe(false);
+    expect(isValidPreviewHtml(midMarker)).toBe(true);
   });
 });
 

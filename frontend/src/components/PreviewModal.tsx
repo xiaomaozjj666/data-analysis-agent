@@ -171,6 +171,11 @@ function PreviewModal({ preview, theme, setTheme, onDownload, onAskAboutChart }:
                 type="button"
                 className="preview-ask-btn"
                 title={t("chart.askChartTitle")}
+                aria-label={
+                  t("chart.askChartTitle").includes(t("chart.askChart"))
+                    ? t("chart.askChartTitle")
+                    : `${t("chart.askChart")}：${t("chart.askChartTitle")}`
+                }
                 onClick={() =>
                   onAskAboutChart(
                     t("chart.askChartPrompt", {
@@ -183,15 +188,15 @@ function PreviewModal({ preview, theme, setTheme, onDownload, onAskAboutChart }:
                 {t("chart.askChart")}
               </button>
             )}
-            <button type="button" onClick={() => onDownload(previewItem)}><Download size={15} />下载</button>
+            <button type="button" title="下载图表 HTML" aria-label="下载图表 HTML" onClick={() => onDownload(previewItem)}><Download size={15} />下载</button>
             {/* PNG 导出（#23）：通过 postMessage 让 iframe 内图表渲染为 PNG 后回传 dataURL */}
-            <button type="button" title="下载为 PNG 图片" onClick={downloadPng} disabled={pngDownloading}>
+            <button type="button" title="下载为 PNG 图片" aria-label="下载为 PNG 图片" onClick={downloadPng} disabled={pngDownloading}>
               <FileImage size={15} />
               {pngDownloading ? "导出中…" : "PNG"}
             </button>
             {/* 图表对比（#22）：仅当存在其他可视化产物时可点击，并排展示两张图 */}
             {session?.artifacts?.filter(a => a.kind === "visualization" && a.name !== previewItem?.name).length ? (
-              <button type="button" className="preview-compare-btn" title="对比其他图表" onClick={() => setCompareMode(v => !v)}>
+              <button type="button" className="preview-compare-btn" title="对比其他图表" aria-label="对比其他图表" onClick={() => setCompareMode(v => !v)}>
                 <Columns2 size={15} />
                 对比
               </button>

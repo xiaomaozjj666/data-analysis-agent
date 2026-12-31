@@ -195,14 +195,20 @@ def test_gl_refresh_script_guards_pure_3d_figures():
 
 def test_short_viewport_min_height_and_legacy_legend_anchor():
     from data_agent.demo_artifacts import _figure
-    from data_agent.routers._artifacts.inject import _LEGEND_ANCHOR_FIX_SCRIPT
+    from data_agent.routers._artifacts.inject import (
+        _LEGEND_ANCHOR_FIX_SCRIPT,
+        _MODEBAR_I18N_SCRIPT,
+    )
     from data_agent.tools._plotly_render import _render_plotly_html
 
     plotly_html = _render_plotly_html(title="t", script_src="plotly.min.js", div="<div/>")
     assert "min-height:240px" in plotly_html and "min-height:440px" not in plotly_html
+    assert "html[data-theme='dark'],html[data-theme='dark'] body{background:#141417}" in plotly_html
     assert "min-height: 240px" in _ECHARTS_HTML_TEMPLATE
+    assert "gd._fullLayout.showlegend !== false" in _LEGEND_ANCHOR_FIX_SCRIPT
     assert "'legend.yref': 'container'" in _LEGEND_ANCHOR_FIX_SCRIPT
     assert "'legend.yanchor': 'bottom'" in _LEGEND_ANCHOR_FIX_SCRIPT
+    assert "if (localize()) obs.disconnect();" in _MODEBAR_I18N_SCRIPT
 
     demo_fig = _figure(
         {

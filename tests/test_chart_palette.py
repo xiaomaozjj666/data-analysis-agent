@@ -72,3 +72,34 @@ def test_density_and_continuous_scales_come_from_single_source() -> None:
     assert len(SEQUENTIAL_WARM_LIGHT) == len(SEQUENTIAL_WARM_DARK) == 5
     assert len(DIVERGING_CORR_LIGHT) == len(DIVERGING_CORR_DARK) == 7
     assert len(SURFACE_3D_YIELD) >= 5
+
+
+def test_dark_mode_scripts_cover_heatmap_lum_markline_and_geo_roundtrip() -> None:
+    assert "_scaleLumAt" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "cellLum >= 0.188" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "cellLum >= 0.34" not in _ECHARTS_DARK_MODE_SCRIPT
+    assert "skipDataKey" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "s.type === 'sunburst'" in _ECHARTS_DARK_MODE_SCRIPT
+    assert "landcolor:" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "oceancolor:" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "geoLight.landcolor" in _PLOTLY_DARK_MODE_SCRIPT
+    assert "#3b4758" in _PLOTLY_DARK_MODE_SCRIPT
+
+
+def test_plotly_dark_script_batches_trace_mutations_and_runs_immediately() -> None:
+    """applyTheme 批量原地修改 trace 颜色与热力图色标后仅调用一次 Plotly.redraw，并在 DOM 就绪时立即生效。"""
+    # 截取 _PLOTLY_DARK_MODE_SCRIPT 中 applyTheme 段落（排除尾部 _PLOTLY_GL_REFRESH_SCRIPT）
+    theme_section = _PLOTLY_DARK_MODE_SCRIPT.split("/*gl-refresh-fix*/")[0]
+    assert "Plotly.restyle" not in theme_section
+    assert "__lightTraceColors" in theme_section
+    assert "anyTraceMutated" in theme_section
+    assert "Plotly.redraw(plotEl)" in theme_section
+    assert theme_section.index("Plotly.relayout(plotEl, update)") < theme_section.index(
+        "Plotly.redraw(plotEl)"
+    )
+    assert "setTimeout(applyTheme, 100)" not in theme_section
+    assert "document.readyState !== 'loading'" in theme_section
+    assert "DOMContentLoaded" in theme_section
+    assert "window.addEventListener('load', applyTheme)" in theme_section
+    assert "_themeRetries" in theme_section

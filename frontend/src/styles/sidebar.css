@@ -96,8 +96,12 @@
 .upload-button:active { transform: translateX(0); box-shadow: none; }
 .upload-button:disabled { transform: none; }
 /* 数据集按钮：当前数据高亮，左侧品牌色竖条 + 浅底标识活跃态 */
+.sidebar-glare { grid-template-columns: minmax(0, 1fr); }
 .dataset-button {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   text-align: left;
   padding-left: 14px;
   background: var(--canvas-default);
@@ -120,7 +124,7 @@
 .dataset-button > svg:first-child { color: var(--accent-fg); flex: 0 0 auto; }
 .dataset-button > svg:last-child { margin-left: auto; color: var(--fg-subtle); flex: 0 0 auto; transition: color var(--duration) var(--ease-out), transform var(--duration) var(--ease-out); }
 .dataset-button:hover > svg:last-child { color: var(--accent-fg); transform: rotate(-60deg); }
-.dataset-button span { min-width: 0; }
+.dataset-button span { flex: 1 1 0; min-width: 0; overflow: hidden; }
 .dataset-button strong, .dataset-button small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dataset-button strong { max-width: 160px; font-size: var(--text-sm); font-weight: 600; }
 .dataset-button small { margin-top: 2px; color: var(--fg-muted); font-size: var(--text-xs); }

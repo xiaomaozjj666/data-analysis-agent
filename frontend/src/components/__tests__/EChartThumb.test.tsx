@@ -1,6 +1,6 @@
 /// <reference types="vitest/globals" />
 import "@testing-library/jest-dom/vitest";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 
 import EChartThumb, {
   boostForDark,
@@ -21,17 +21,19 @@ globalThis.ResizeObserver = ResizeObserverMock as unknown as typeof ResizeObserv
 // echarts 实例化被替换掉：断言"到达渲染层的 option"，而不只是纯函数的返回值
 const echartsMock = vi.hoisted(() => {
   const options: Array<Record<string, unknown>> = [];
+  const dispatchAction = vi.fn();
   const module = {
     init: vi.fn(() => ({
       setOption: (option: Record<string, unknown>) => {
         options.push(option);
       },
+      dispatchAction,
       resize: () => {},
       dispose: () => {},
     })),
     getInstanceByDom: vi.fn(() => null),
   };
-  return { module, options };
+  return { module, options, dispatchAction };
 });
 vi.mock("echarts", () => echartsMock.module);
 
@@ -973,6 +975,7 @@ describe("EChartThumb component", () => {
   beforeEach(() => {
     echartsMock.options.length = 0;
     echartsMock.module.init.mockClear();
+    echartsMock.dispatchAction.mockClear();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Promise.resolve({ ok: true, json: async () => densityOption() })),
@@ -1175,5 +1178,400 @@ describe("EChartThumb component", () => {
     );
     const g0 = (multiGauge.series as Array<Record<string, unknown>>)[0];
     expect((g0.detail as { formatter: string }).formatter).toBe("{val|{value}%}");
+  });
+
+  it("wraps long tooltip text via extraCssText, clamps Y against viewport edges, and clamps fallback X inside viewport", () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    try {
+      const dummyDom = document.createElement("div");
+
+      // 1. extraCssText 覆盖 ECharts 默认 white-space: nowrap，长文本在 200px 侧翼内平滑换行
+      const baseOpt = simplifyForThumb(
+        { tooltip: { trigger: "axis" }, series: [{ type: "bar", data: [1, 2] }] },
+        false,
+      );
+      const cssText = String((baseOpt.tooltip as { extraCssText?: string }).extraCssText);
+      expect(cssText).toContain("white-space:normal");
+      expect(cssText).toContain("overflow-wrap:anywhere");
+      expect(cssText).toContain("word-break:break-word");
+      expect(cssText).toContain("box-sizing:border-box");
+
+      type PosFn = (
+        pt: [number, number],
+        p: unknown,
+        d: HTMLElement,
+        r: unknown,
+        size: { contentSize: [number, number]; viewSize: [number, number] },
+      ) => [number, number];
+
+      // 2. 动态 wingBudget = max(tipW, 200) + gap + margin：tipW=240 时右侧 220px 不足 258px，自动停靠左侧防裁切
+      Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
+      const wideTipRect = {
+        left: 500,
+        right: 1060,
+        top: 220,
+        bottom: 430,
+        width: 560,
+        height: 210,
+        x: 500,
+        y: 220,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const wideOpt = simplifyForThumb(
+        { tooltip: { trigger: "item" }, series: [{ type: "bar", data: [1, 2] }] },
+        false,
+        () => wideTipRect,
+      );
+      const widePos = (wideOpt.tooltip as { position: PosFn }).position;
+      const [wx, wy] = widePos([100, 100], null, dummyDom, null, { contentSize: [240, 80], viewSize: [560, 210] });
+      expect(wx).toBe(-250); // -tipW - 10，落到左侧翼区而非溢出右视口
+      expect(wy).toBe(65);
+
+      // 3. 视口顶部与底部 Y-clamping：卡片滚出一半出顶边或贴近底边时，浮窗严格落在 [8, innerHeight - 8] 内
+      const topClippedRect = {
+        left: 40,
+        right: 440,
+        top: -120,
+        bottom: 90,
+        width: 400,
+        height: 210,
+        x: 40,
+        y: -120,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const topOpt = simplifyForThumb(
+        { tooltip: { trigger: "item" }, series: [{ type: "bar", data: [1] }] },
+        false,
+        () => topClippedRect,
+      );
+      const [, topY] = (topOpt.tooltip as { position: PosFn }).position([50, 50], null, dummyDom, null, {
+        contentSize: [180, 80],
+        viewSize: [400, 210],
+      });
+      expect(topClippedRect.top + topY).toBe(8);
+
+      const bottomClippedRect = {
+        left: 40,
+        right: 440,
+        top: 740,
+        bottom: 950,
+        width: 400,
+        height: 210,
+        x: 40,
+        y: 740,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const bottomOpt = simplifyForThumb(
+        { tooltip: { trigger: "item" }, series: [{ type: "bar", data: [1] }] },
+        false,
+        () => bottomClippedRect,
+      );
+      const [, bottomY] = (bottomOpt.tooltip as { position: PosFn }).position([50, 50], null, dummyDom, null, {
+        contentSize: [180, 80],
+        viewSize: [400, 210],
+      });
+      expect(bottomClippedRect.top + bottomY + 80).toBe(844 - 8);
+
+      // 4. 极端窄短视口四侧均放不下（左右<wingBudget、上下<minVerticalNeeded）：fallback 水平/垂直双 clamp 在视口内
+      Object.defineProperty(window, "innerWidth", { value: 320, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: 260, configurable: true });
+      const crampedRect = {
+        left: -20,
+        right: 300,
+        top: 25,
+        bottom: 235,
+        width: 320,
+        height: 210,
+        x: -20,
+        y: 25,
+        toJSON: () => ({}),
+      } as DOMRect;
+      const crampedOpt = simplifyForThumb(
+        { tooltip: { trigger: "item" }, series: [{ type: "bar", data: [1] }] },
+        false,
+        () => crampedRect,
+      );
+      const [fx, fy] = (crampedOpt.tooltip as { position: PosFn }).position([100, 100], null, dummyDom, null, {
+        contentSize: [200, 90],
+        viewSize: [320, 210],
+      });
+      expect(crampedRect.left + fx).toBeGreaterThanOrEqual(8);
+      expect(crampedRect.left + fx + 200).toBeLessThanOrEqual(320 - 8);
+      expect(crampedRect.top + fy).toBeGreaterThanOrEqual(8);
+      expect(crampedRect.top + fy + 90).toBeLessThanOrEqual(260 - 8);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: origW, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: origH, configurable: true });
+    }
+  });
+
+  it("hides ECharts side-wing tooltip immediately on scroll (capture) and window resize", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Promise.resolve({
+          ok: true,
+          json: async () => ({
+            xAxis: { type: "category", data: ["A", "B"] },
+            yAxis: { type: "value" },
+            series: [{ type: "bar", data: [10, 20] }],
+          }),
+        }),
+      ),
+    );
+    const { container, unmount } = render(
+      <EChartThumb previewUrl="/api/sessions/x/artifacts/bar_scroll.html/preview" alt="滚动收起测试" />,
+    );
+    await waitFor(() => expect(echartsMock.options.length).toBeGreaterThan(0), { timeout: 3000 });
+    echartsMock.dispatchAction.mockClear();
+
+    // 捕获阶段监听子容器滚动 + window resize 均触发 hideTip
+    fireEvent.scroll(container);
+    expect(echartsMock.dispatchAction).toHaveBeenCalledWith({ type: "hideTip" });
+
+    echartsMock.dispatchAction.mockClear();
+    fireEvent.resize(window);
+    expect(echartsMock.dispatchAction).toHaveBeenCalledWith({ type: "hideTip" });
+
+    // 卸载后不再触发 hideTip
+    echartsMock.dispatchAction.mockClear();
+    unmount();
+    fireEvent.scroll(window);
+    fireEvent.resize(window);
+    expect(echartsMock.dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("builds safe HTML-escaped side-wing tooltips for matrix and calendar heatmaps while leaving bare heatmaps undefined", () => {
+    // 1. 标准矩阵热力图（字符串类目 + XSS 字符转义）
+    const matrix = simplifyForThumb(
+      {
+        xAxis: { type: "category", data: ["00", "10<script>", "23"] },
+        yAxis: { type: "category", data: ["gpt-4o & \"mini\"", "claude'3"] },
+        visualMap: { min: 0, max: 20, inRange: { color: ["#FAF5F2", "#A84436"] } },
+        series: [
+          {
+            name: "错误/限流率 <%>",
+            type: "heatmap",
+            coordinateSystem: "cartesian2d",
+            data: [{ value: [1, 0, 14.5] }],
+          },
+        ],
+      },
+      true,
+    );
+    const matrixTip = matrix.tooltip as { trigger: string; formatter: (p: unknown) => string; extraCssText: string };
+    expect(matrixTip).toBeDefined();
+    expect(matrixTip.trigger).toBe("item");
+    expect(matrixTip.extraCssText).toContain("white-space:normal");
+    const html = matrixTip.formatter({ value: [1, 0, 14.5] });
+    expect(html).toBe(
+      "<strong>gpt-4o &amp; &quot;mini&quot; · 10&lt;script&gt;</strong><br/>错误/限流率 &lt;%&gt;: 14.5",
+    );
+    expect(html).not.toContain("<script>");
+
+    // 单引号转义 + 大数紧凑格式化
+    expect(matrixTip.formatter({ value: [2, 1, 14800] })).toBe(
+      "<strong>claude&#39;3 · 23</strong><br/>错误/限流率 &lt;%&gt;: 1.5万",
+    );
+
+    // 2. 数值型类目轴（coordinateSystem !== "calendar"）与直接字符串类目名均准确解析，不把 "1" 或 "" 误当下标
+    const numericCats = simplifyForThumb(
+      {
+        xAxis: { type: "category", data: [2023, 2024, 2025] },
+        yAxis: { type: "category", data: [1, 2, 3] },
+        visualMap: { min: 0, max: 100, inRange: { color: ["#F1F5F9", "#224B70"] } },
+        series: [{ name: "GMV", type: "heatmap", data: [[0, 2, 92.4]] }],
+      },
+      false,
+    );
+    const numFmt = (numericCats.tooltip as { formatter: (p: unknown) => string }).formatter;
+    expect(numFmt({ value: [0, 2, 92.4] })).toBe("<strong>3 · 2023</strong><br/>GMV: 92.4");
+    // 直接传字符串类目名 "1" 绝不误查为下标 1 ("2024")；空串不误查为下标 0
+    expect(numFmt({ value: ["1", "Q2", 55] })).toBe("<strong>Q2 · 1</strong><br/>GMV: 55");
+    expect(numFmt({ value: ["", "", 5] })).toBe("GMV: 5");
+    expect(numFmt({ value: [0, 1] })).toBe("");
+
+    // 3. 日历热力图（coordinateSystem === "calendar"）+ HTML 转义
+    const calendar = simplifyForThumb(
+      {
+        calendar: { range: "2025" },
+        visualMap: { min: 10, max: 20000, inRange: { color: ["#EFF7F6", "#1C5C57"] } },
+        series: [
+          {
+            name: "日交付量 <b>台</b>",
+            type: "heatmap",
+            coordinateSystem: "calendar",
+            data: [["2025-11-11", 15600]],
+          },
+        ],
+      },
+      true,
+    );
+    const calTip = calendar.tooltip as { trigger: string; formatter: (p: unknown) => string };
+    expect(calTip).toBeDefined();
+    expect(calTip.trigger).toBe("item");
+    expect(calTip.formatter({ value: ["2025-11-11", 15600] })).toBe(
+      "<strong>2025-11-11</strong><br/>日交付量 &lt;b&gt;台&lt;/b&gt;: 1.6万",
+    );
+    expect(calTip.formatter({ value: ["<img onerror=1>", 42] })).toBe(
+      "<strong>&lt;img onerror=1&gt;</strong><br/>日交付量 &lt;b&gt;台&lt;/b&gt;: 42",
+    );
+    expect(calTip.formatter({ value: ["2025-01-01"] })).toBe("");
+
+    // 4. 无类目轴数据的裸热力图与非笛卡尔热力图保持 tooltip undefined
+    const bare = simplifyForThumb(
+      {
+        xAxis: { type: "value" },
+        yAxis: { type: "value" },
+        visualMap: { min: 0, max: 10, inRange: { color: ["#F1F5F9", "#224B70"] } },
+        series: [{ type: "heatmap", data: [[0, 0, 5]] }],
+      },
+      false,
+    );
+    expect(bare.tooltip).toBeUndefined();
+
+    const geoHm = simplifyForThumb(
+      {
+        xAxis: { type: "category", data: ["A"] },
+        yAxis: { type: "category", data: ["B"] },
+        visualMap: { min: 0, max: 10, inRange: { color: ["#F1F5F9", "#224B70"] } },
+        series: [{ type: "heatmap", coordinateSystem: "geo", data: [[121, 31, 5]] }],
+      },
+      false,
+    );
+    expect(geoHm.tooltip).toBeUndefined();
+  });
+
+  it("lifts dark-mode bar/canvas labels (#3f3f46), syncs #94a3b3/#6b7a8c, maps textBorderColor, and preserves inside-fill labels", () => {
+    // 1. 复现 demo_03/06 帕累托柱图（363次白字柱内 vs 56次 #3F3F46 柱顶外侧）+ 统一色板映射 + textBorderColor
+    const paretoDark = simplifyForThumb(
+      {
+        color: ["#2B5B84", "#6B7A8C", "#94A3B3"],
+        xAxis: { type: "category", data: ["划痕", "色差", "杂质"] },
+        yAxis: { type: "value" },
+        series: [
+          {
+            name: "不良批次",
+            type: "bar",
+            itemStyle: { color: "#2B5B84" },
+            markLine: {
+              lineStyle: { color: "#6B7A8C" },
+              label: { position: "insideEndTop", color: "#6b7280", textBorderColor: "#ffffff" },
+              data: [{ yAxis: 80, label: { color: "#3f3f46" } }],
+            },
+            data: [
+              {
+                value: 363,
+                itemStyle: { color: "#2B5B84" },
+                label: { show: true, position: "insideTop", formatter: "363次", color: "#ffffff" },
+              },
+              {
+                value: 112,
+                itemStyle: { color: "#94A3B3" },
+                label: { show: true, position: "inside", formatter: "112次", color: "#18181b" },
+              },
+              {
+                value: 56,
+                itemStyle: { color: "#6B7A8C" },
+                label: {
+                  show: true,
+                  position: "top",
+                  formatter: "56次",
+                  color: "#3F3F46",
+                  textBorderColor: "#ffffff",
+                },
+              },
+            ],
+          },
+        ],
+      },
+      true,
+    );
+
+    expect(paretoDark.color).toEqual(["#6ca4d6", "#7e8fa3", "#5b697b"]);
+    const barSeries = (paretoDark.series as Array<Record<string, unknown>>)[0];
+    expect((barSeries.itemStyle as { color: string }).color).toBe("#6ca4d6");
+    const items = barSeries.data as Array<{
+      itemStyle: { color: string };
+      label: { color: string; textBorderColor?: string };
+    }>;
+    // 柱内白字 363次 保持纯白
+    expect(items[0].itemStyle.color).toBe("#6ca4d6");
+    expect(items[0].label.color).toBe("#ffffff");
+    // 柱内深墨字（亮色块内）不被误反转成浅白字，且次级柱 #94A3B3 压暗为 #5b697b
+    expect(items[1].itemStyle.color).toBe("#5b697b");
+    expect(items[1].label.color).toBe("#18181b");
+    // 柱顶画布外侧 56次 #3F3F46 提亮为 #d4d4d8，白色描边光晕转为 #141417，石板灰 #6B7A8C 映射为 #7e8fa3
+    expect(items[2].itemStyle.color).toBe("#7e8fa3");
+    expect(items[2].label.color).toBe("#d4d4d8");
+    expect(items[2].label.textBorderColor).toBe("#141417");
+    // markLine 画布标签与线条同步映射
+    const ml = barSeries.markLine as {
+      lineStyle: { color: string };
+      label: { color: string; textBorderColor: string };
+      data: Array<{ label: { color: string } }>;
+    };
+    expect(ml.lineStyle.color).toBe("#7e8fa3");
+    expect(ml.label.color).toBe("#a1a1aa");
+    expect(ml.label.textBorderColor).toBe("#141417");
+    expect(ml.data[0].label.color).toBe("#d4d4d8");
+
+    // 2. treemap 与多饼图内部深色标签不被误反转；多饼图外部画布标签正常提亮
+    const insideFillGuard = simplifyForThumb(
+      {
+        series: [
+          {
+            type: "treemap",
+            label: { show: true, color: "#18181b" },
+            data: [{ name: "华东", value: 100, itemStyle: { color: "#C89B3C" }, label: { color: "#27272a" } }],
+          },
+          {
+            type: "pie",
+            radius: "40%",
+            center: ["25%", "50%"],
+            label: { show: true, position: "inside", color: "#18181b" },
+            data: [{ name: "A", value: 60 }],
+          },
+          {
+            type: "pie",
+            radius: "40%",
+            center: ["75%", "50%"],
+            label: { show: true, position: "outside", color: "#3f3f46", textBorderColor: "#fff" },
+            data: [{ name: "B", value: 40 }],
+          },
+        ],
+      },
+      true,
+    );
+    const [tmS, pieIn, pieOut] = insideFillGuard.series as Array<Record<string, unknown>>;
+    expect((tmS.label as { color: string }).color).toBe("#18181b");
+    const tmNode = (tmS.data as Array<{ itemStyle: { color: string }; label: { color: string } }>)[0];
+    expect(tmNode.itemStyle.color).toBe("#e2bc6b");
+    expect(tmNode.label.color).toBe("#27272a");
+    expect((pieIn.label as { color: string }).color).toBe("#18181b");
+    expect((pieOut.label as { color: string; textBorderColor: string }).color).toBe("#d4d4d8");
+    expect((pieOut.label as { color: string; textBorderColor: string }).textBorderColor).toBe("#141417");
+
+    // 3. 浅色模式下原色与白色 textBorderColor 均保持不变
+    const lightBar = simplifyForThumb(
+      {
+        color: ["#94A3B3"],
+        xAxis: { type: "category", data: ["杂质"] },
+        yAxis: { type: "value" },
+        series: [
+          {
+            type: "bar",
+            data: [{ value: 56, label: { show: true, position: "top", color: "#3F3F46", textBorderColor: "#ffffff" } }],
+          },
+        ],
+      },
+      false,
+    );
+    expect(lightBar.color).toEqual(["#94A3B3"]);
+    const lightItem = ((lightBar.series as Array<{ data: Array<{ label: Record<string, unknown> }> }>)[0].data)[0];
+    expect(lightItem.label.color).toBe("#3F3F46");
+    expect(lightItem.label.textBorderColor).toBe("#ffffff");
   });
 });

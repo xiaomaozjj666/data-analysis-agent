@@ -179,14 +179,15 @@ const UNIFIED_LIGHT_TO_DARK: Record<string, string> = {
   "#2b5b84": "#6ca4d6",
   "#2a8c82": "#5ac2b7",
   "#d16d52": "#e58e75",
-  "#6b7a8c": "#9aa8ba",
+  "#6b7a8c": "#7e8fa3",
   "#c89b3c": "#e2bc6b",
   "#9e5a78": "#ca8aa6",
   "#6e9060": "#98ba8a",
   "#4a8ba8": "#7cc0dc",
   "#8c7a6b": "#b5a495",
-  "#94a3b3": "#b9c6d4",
+  "#94a3b3": "#5b697b",
   "#c84b52": "#e3747a",
+  "#cbd8e6": "#3b4758",
 };
 
 function liftDarkHex(color: string): string {
@@ -781,7 +782,7 @@ export function simplifyPlotlyForThumb(
   if (geo) {
     const rawGeoBg = typeof geo.bgcolor === "string" ? geo.bgcolor.trim().toLowerCase() : undefined;
     const lightGeoBg = !rawGeoBg || rawGeoBg === "#fbfaf5" ? theme.paper : geo.bgcolor;
-    layout.geo = {
+    const nextGeo: Record<string, unknown> = {
       ...geo,
       domain: { x: [0, 1], y: [0, 1] },
       bgcolor: isDark ? "#111114" : lightGeoBg,
@@ -789,6 +790,13 @@ export function simplifyPlotlyForThumb(
       lataxis: { ...(asRecord(geo.lataxis) ?? {}), gridcolor: theme.grid },
       lonaxis: { ...(asRecord(geo.lonaxis) ?? {}), gridcolor: theme.grid },
     };
+    if (isDark) {
+      if (geo.showland || "landcolor" in geo) nextGeo.landcolor = "#222227";
+      if (geo.showocean || "oceancolor" in geo) nextGeo.oceancolor = "#141417";
+      if (geo.showcoastlines || "coastlinecolor" in geo) nextGeo.coastlinecolor = "#52525b";
+      if (geo.showcountries || "countrycolor" in geo) nextGeo.countrycolor = "#3f3f46";
+    }
+    layout.geo = nextGeo;
   }
   const polar = asRecord(layout.polar);
   if (polar) {

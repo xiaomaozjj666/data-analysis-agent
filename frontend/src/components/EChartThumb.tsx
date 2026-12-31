@@ -191,42 +191,164 @@ const UNIFIED_EC_LIGHT_TO_DARK: Record<string, string> = {
   "#2b5b84": "#6ca4d6",
   "#2a8c82": "#5ac2b7",
   "#d16d52": "#e58e75",
-  "#6b7a8c": "#9aa8ba",
+  "#6b7a8c": "#7e8fa3",
   "#c89b3c": "#e2bc6b",
   "#9e5a78": "#ca8aa6",
   "#6e9060": "#98ba8a",
   "#4a8ba8": "#7cc0dc",
   "#8c7a6b": "#b5a495",
-  "#94a3b3": "#b9c6d4",
+  "#94a3b3": "#5b697b",
   "#c84b52": "#e3747a",
 };
 
-function mapUnifiedColorForDark(node: unknown): unknown {
+const DARK_TEXT_LIFT: Record<string, string> = {
+  "#18181b": "#e4e4e7",
+  "#1a1d29": "#e4e4e7",
+  "#27272a": "#e4e4e7",
+  "#3f3f46": "#d4d4d8",
+  "#52525b": "#b4b4be",
+  "#606069": "#a1a1aa",
+  "#6b7280": "#a1a1aa",
+  "#71717a": "#a1a1aa",
+};
+
+function isInsideFillLabel(label: Record<string, unknown>, forceInside: boolean): boolean {
+  if (forceInside) return true;
+  const pos = typeof label.position === "string" ? label.position.trim().toLowerCase() : "";
+  return (
+    pos === "inner" ||
+    pos === "inside" ||
+    (pos.startsWith("inside") &&
+      !pos.startsWith("insideend") &&
+      !pos.startsWith("insidestart") &&
+      !pos.startsWith("insidemiddle"))
+  );
+}
+
+function mapDarkColorStr(value: string, liftDarkInk: boolean): string {
+  const low = value.trim().toLowerCase();
+  if (UNIFIED_EC_LIGHT_TO_DARK[low]) return UNIFIED_EC_LIGHT_TO_DARK[low];
+  if (liftDarkInk && DARK_TEXT_LIFT[low]) return DARK_TEXT_LIFT[low];
+  return value;
+}
+
+function mapUnifiedColorForDark(node: unknown, liftDarkInk = false, forceInsideLabels = false): unknown {
   if (typeof node === "string") {
-    return UNIFIED_EC_LIGHT_TO_DARK[node.trim().toLowerCase()] ?? node;
+    return mapDarkColorStr(node, liftDarkInk);
   }
   if (Array.isArray(node)) {
-    return node.map(mapUnifiedColorForDark);
+    return node.map((item) => mapUnifiedColorForDark(item, liftDarkInk, forceInsideLabels));
   }
   if (node && typeof node === "object") {
     const rec = node as Record<string, unknown>;
     const out: Record<string, unknown> = { ...rec };
-    if ("color" in out) out.color = mapUnifiedColorForDark(out.color);
+    if ("color" in out) out.color = mapUnifiedColorForDark(out.color, liftDarkInk, forceInsideLabels);
+    if ("textBorderColor" in out && typeof out.textBorderColor === "string" && liftDarkInk) {
+      if (/^#fff(?:fff)?$/i.test(out.textBorderColor.trim())) {
+        out.textBorderColor = "#141417";
+      }
+    }
+    if ("label" in out && out.label && typeof out.label === "object") {
+      const insideFill = isInsideFillLabel(out.label as Record<string, unknown>, forceInsideLabels);
+      out.label = mapUnifiedColorForDark(out.label, !insideFill, forceInsideLabels);
+    }
     if ("itemStyle" in out && out.itemStyle && typeof out.itemStyle === "object") {
-      out.itemStyle = mapUnifiedColorForDark(out.itemStyle);
+      out.itemStyle = mapUnifiedColorForDark(out.itemStyle, false, forceInsideLabels);
     }
     if ("lineStyle" in out && out.lineStyle && typeof out.lineStyle === "object") {
-      out.lineStyle = mapUnifiedColorForDark(out.lineStyle);
+      out.lineStyle = mapUnifiedColorForDark(out.lineStyle, false, forceInsideLabels);
     }
     if ("areaStyle" in out && out.areaStyle && typeof out.areaStyle === "object") {
-      out.areaStyle = mapUnifiedColorForDark(out.areaStyle);
+      out.areaStyle = mapUnifiedColorForDark(out.areaStyle, false, forceInsideLabels);
+    }
+    if ("markLine" in out && out.markLine && typeof out.markLine === "object") {
+      out.markLine = mapUnifiedColorForDark(out.markLine, true, false);
+    }
+    if ("markPoint" in out && out.markPoint && typeof out.markPoint === "object") {
+      out.markPoint = mapUnifiedColorForDark(out.markPoint, true, false);
+    }
+    if ("data" in out && Array.isArray(out.data) && liftDarkInk) {
+      out.data = out.data.map((item) => mapUnifiedColorForDark(item, true, forceInsideLabels));
     }
     if ("children" in out && Array.isArray(out.children)) {
-      out.children = out.children.map(mapUnifiedColorForDark);
+      out.children = out.children.map((item) => mapUnifiedColorForDark(item, liftDarkInk, forceInsideLabels));
     }
     return out;
   }
   return node;
+}
+
+function escapeTooltipHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function extractAxisCategories(axis: unknown, index = 0): string[] | null {
+  const first = Array.isArray(axis) ? asRecord(axis[index]) ?? asRecord(axis[0]) : asRecord(axis);
+  if (!first || !Array.isArray(first.data) || first.data.length === 0) return null;
+  return first.data.map((item) => {
+    if (typeof item === "string" || typeof item === "number") return String(item);
+    const rec = asRecord(item);
+    return rec && rec.value !== undefined ? String(rec.value) : "";
+  });
+}
+
+function resolveHeatmapCategory(raw: unknown, categories: string[]): string {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && categories[raw] !== undefined ? categories[raw] : String(raw);
+  }
+  return String(raw ?? "");
+}
+
+function buildHeatmapThumbFormatter(
+  option: Record<string, unknown>,
+): ((params: unknown) => string) | null {
+  const seriesList = Array.isArray(option.series) ? option.series : [];
+  const hmSeries = seriesList.find((s) => asRecord(s)?.type === "heatmap") as Record<string, unknown> | undefined;
+  if (!hmSeries) return null;
+  const fallbackSeriesName = typeof hmSeries.name === "string" ? hmSeries.name.trim() : "";
+
+  if (hmSeries.coordinateSystem === "calendar") {
+    return (params: unknown) => {
+      const rec = asRecord(params);
+      const val = Array.isArray(rec?.value) ? rec.value : asRecord(rec?.data)?.value;
+      if (!Array.isArray(val) || val.length < 2) return "";
+      const dateStr = escapeTooltipHtml(String(val[0] ?? ""));
+      const num = typeof val[1] === "number" ? formatCompact(val[1]) : String(val[1] ?? "");
+      const activeName =
+        typeof rec?.seriesName === "string" && rec.seriesName.trim() ? rec.seriesName.trim() : fallbackSeriesName;
+      const label = activeName ? `${escapeTooltipHtml(activeName)}: ` : "";
+      const head = dateStr ? `<strong>${dateStr}</strong><br/>` : "";
+      return `${head}${label}${escapeTooltipHtml(num)}`;
+    };
+  }
+
+  if (hmSeries.coordinateSystem && hmSeries.coordinateSystem !== "cartesian2d") return null;
+
+  const xIdx = typeof hmSeries.xAxisIndex === "number" && Number.isInteger(hmSeries.xAxisIndex) ? hmSeries.xAxisIndex : 0;
+  const yIdx = typeof hmSeries.yAxisIndex === "number" && Number.isInteger(hmSeries.yAxisIndex) ? hmSeries.yAxisIndex : 0;
+  const xCats = extractAxisCategories(option.xAxis, xIdx);
+  const yCats = extractAxisCategories(option.yAxis, yIdx);
+  if (!xCats || !yCats) return null;
+  return (params: unknown) => {
+    const rec = asRecord(params);
+    const val = Array.isArray(rec?.value) ? rec.value : asRecord(rec?.data)?.value;
+    if (!Array.isArray(val) || val.length < 3) return "";
+    const xLabel = resolveHeatmapCategory(val[0], xCats);
+    const yLabel = resolveHeatmapCategory(val[1], yCats);
+    const rawMetric = val[2];
+    const numStr = typeof rawMetric === "number" ? formatCompact(rawMetric) : String(rawMetric ?? "");
+    const activeName =
+      typeof rec?.seriesName === "string" && rec.seriesName.trim() ? rec.seriesName.trim() : fallbackSeriesName;
+    const headText = escapeTooltipHtml([yLabel, xLabel].filter(Boolean).join(" · "));
+    const head = headText ? `<strong>${headText}</strong><br/>` : "";
+    const prefix = activeName ? `${escapeTooltipHtml(activeName)}: ` : "";
+    return `${head}${prefix}${escapeTooltipHtml(numStr)}`;
+  };
 }
 
 function hasSeriesType(option: Record<string, unknown>, type: string): boolean {
@@ -449,32 +571,11 @@ function simplifyForThumb(
   const densityBands = readDensityBands(output);
   const density = densityBands !== null;
 
-  // 热力图：color 映射完全来自 visualMap，直接删除会让所有格子
-  // 退化成同一个色块（global 色板第一色）。保留精简 visualMap
-  // （隐藏滑条、只留 inRange），暗色画布下把深色端提亮保证对比度。
-  // 热力图 tooltip 剥离 formatter 后默认展示原始数组 [x,y,v]，
-  // 比没有更糟糕，故不保留；点进完整交互图可读。
-  if (density) {
-    // 与普通热力图同理：formatter 剥离后 hover 只剩原始数组，不如不给
-    delete output.tooltip;
-    // 峰值红框/"最密 N 条"、分面趋势线与 graphic 注记在迷你卡里盖过密度本身
-    stripDensityOverlays(output);
-    output.visualMap = densityVisualMap(output.visualMap, densityBands, isDark);
-  } else if (hasSeriesType(output, "heatmap")) {
-    delete output.tooltip;
-    const sourceVm = (output.visualMap ?? {}) as Record<string, unknown>;
-    const sourceColors = (
-      ((sourceVm.inRange as Record<string, unknown> | undefined)?.color as string[] | undefined) ?? DEFAULT_HEATMAP_PALETTE
-    );
-    const mappedColors = isDark ? adaptHeatmapColorsForDark(sourceColors) : sourceColors;
-    output.visualMap = {
-      min: sourceVm.min,
-      max: sourceVm.max,
-      show: false,
-      inRange: { color: mappedColors },
-    };
-  } else {
-    const THUMB_TOOLTIP_WING_BUDGET = 216;
+  const buildSideWingTooltip = (
+    trigger: "axis" | "item",
+    formatter?: (params: unknown) => string,
+  ): Record<string, unknown> => {
+    const THUMB_TOOLTIP_FIXED_WING = 200;
     const THUMB_TOOLTIP_GAP = 10;
     const THUMB_TOOLTIP_MARGIN = 8;
     const THUMB_TOOLTIP_VERTICAL_BUDGET = 140;
@@ -486,21 +587,28 @@ function simplifyForThumb(
       size: { contentSize: [number, number]; viewSize: [number, number] },
     ): [number, number] => {
       // 零抖动侧翼停靠：
-      // 1. 仅根据静态容器 hostRect 与固定最坏翼宽预算（216px）锁定停靠侧，绝不随动态 tipW 翻边；
-      // 2. 纵坐标稳定居中于画布，不跟随指针上下跳动；
-      // 3. 窄屏（如 390×844 / 单列）两侧均不足 216px 时优先零遮挡停靠在画布上方或下方，兜底选较大一侧。
+      // 1. 按静态容器位置与固定最坏翼宽（max(tipW, 200) + gap + margin）锁定停靠侧，绝不随动态 tipW 翻边；
+      // 2. 纵坐标稳定居中于画布并严格约束在视口上下边界内，不跟随指针跳动也不裁切；
+      // 3. 窄屏两侧均不足以停靠时优先零遮挡置于画布上方或下方，兜底水平 clamp 在视口内。
       const [tipW, tipH] = size.contentSize;
       const [viewW, viewH] = size.viewSize;
-      const y = Math.max(0, Math.min(Math.round((viewH - tipH) / 2), viewH - tipH));
+      const rawY = Math.max(0, Math.min(Math.round((viewH - tipH) / 2), viewH - tipH));
       const hostRect = getHostRect?.();
-      if (!hostRect) return [viewW + THUMB_TOOLTIP_GAP, y];
+      if (!hostRect) return [viewW + THUMB_TOOLTIP_GAP, rawY];
 
+      const minViewportY = THUMB_TOOLTIP_MARGIN - hostRect.top;
+      const maxViewportY = window.innerHeight - hostRect.top - tipH - THUMB_TOOLTIP_MARGIN;
+      const y = maxViewportY >= minViewportY
+        ? Math.max(minViewportY, Math.min(rawY, maxViewportY))
+        : rawY;
+
+      const wingBudget = Math.max(tipW, THUMB_TOOLTIP_FIXED_WING) + THUMB_TOOLTIP_GAP + THUMB_TOOLTIP_MARGIN;
       const spaceRight = window.innerWidth - hostRect.right;
       const spaceLeft = hostRect.left;
-      if (spaceRight >= THUMB_TOOLTIP_WING_BUDGET) {
+      if (spaceRight >= wingBudget) {
         return [viewW + THUMB_TOOLTIP_GAP, y];
       }
-      if (spaceLeft >= THUMB_TOOLTIP_WING_BUDGET) {
+      if (spaceLeft >= wingBudget) {
         return [-tipW - THUMB_TOOLTIP_GAP, y];
       }
 
@@ -527,17 +635,9 @@ function simplifyForThumb(
       if (spaceBottom >= minVerticalNeeded) {
         return [centeredX, viewH + THUMB_TOOLTIP_GAP];
       }
-      return spaceRight >= spaceLeft
-        ? [viewW + THUMB_TOOLTIP_GAP, y]
-        : [-tipW - THUMB_TOOLTIP_GAP, y];
+      return [centeredX, y];
     };
-    const trigger =
-      output.tooltip &&
-      typeof output.tooltip === "object" &&
-      (output.tooltip as { trigger?: unknown }).trigger === "axis"
-        ? "axis"
-        : "item";
-    output.tooltip = {
+    const cfg: Record<string, unknown> = {
       trigger,
       appendToBody: true,
       confine: false,
@@ -549,8 +649,49 @@ function simplifyForThumb(
       borderWidth: 1,
       textStyle: { color: isDark ? "#f7f7f8" : "#18181b", fontSize: 11 },
       extraCssText:
-        "max-width:200px;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.14);line-height:1.38;pointer-events:none;transition:none !important;",
+        "max-width:200px;white-space:normal;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.14);line-height:1.38;pointer-events:none;transition:none !important;",
     };
+    if (formatter) cfg.formatter = formatter;
+    return cfg;
+  };
+
+  // 热力图：color 映射完全来自 visualMap，直接删除会让所有格子
+  // 退化成同一个色块（global 色板第一色）。保留精简 visualMap
+  // （隐藏滑条、只留 inRange），暗色画布下把深色端提亮保证对比度。
+  // 标准矩阵/日历热力图用纯前端安全 formatter 合成悬停读数；
+  // 密度图与缺少类目轴的裸热力图则隐藏 tooltip（避免原始数组 [x,y,v]）。
+  if (density) {
+    // 密度图分箱索引无可读类目名，悬停留给完整交互图
+    delete output.tooltip;
+    // 峰值红框/"最密 N 条"、分面趋势线与 graphic 注记在迷你卡里盖过密度本身
+    stripDensityOverlays(output);
+    output.visualMap = densityVisualMap(output.visualMap, densityBands, isDark);
+  } else if (hasSeriesType(output, "heatmap")) {
+    const hmFormatter = buildHeatmapThumbFormatter(output);
+    if (hmFormatter) {
+      output.tooltip = buildSideWingTooltip("item", hmFormatter);
+    } else {
+      delete output.tooltip;
+    }
+    const sourceVm = (output.visualMap ?? {}) as Record<string, unknown>;
+    const sourceColors = (
+      ((sourceVm.inRange as Record<string, unknown> | undefined)?.color as string[] | undefined) ?? DEFAULT_HEATMAP_PALETTE
+    );
+    const mappedColors = isDark ? adaptHeatmapColorsForDark(sourceColors) : sourceColors;
+    output.visualMap = {
+      min: sourceVm.min,
+      max: sourceVm.max,
+      show: false,
+      inRange: { color: mappedColors },
+    };
+  } else {
+    const trigger =
+      output.tooltip &&
+      typeof output.tooltip === "object" &&
+      (output.tooltip as { trigger?: unknown }).trigger === "axis"
+        ? "axis"
+        : "item";
+    output.tooltip = buildSideWingTooltip(trigger);
   }
 
   const firstXAxis = Array.isArray(output.xAxis) ? asRecord(output.xAxis[0]) : asRecord(output.xAxis);
@@ -781,11 +922,12 @@ function simplifyForThumb(
       output.series = output.series.map((entry) => {
         const rec = asRecord(entry);
         if (!rec) return entry;
-        const copy = mapUnifiedColorForDark(rec) as Record<string, unknown>;
+        const forceInsideLabels = rec.type === "treemap" || rec.type === "sunburst";
+        const copy = mapUnifiedColorForDark(rec, false, forceInsideLabels) as Record<string, unknown>;
         if (Array.isArray(rec.data)) {
           copy.data = rec.data.map((item) =>
             item && typeof item === "object" && !Array.isArray(item)
-              ? mapUnifiedColorForDark(item)
+              ? mapUnifiedColorForDark(item, false, forceInsideLabels)
               : item,
           );
         }
@@ -1242,6 +1384,23 @@ const EChartThumb = React.memo(function EChartThumb({ previewUrl, alt }: EChartT
     });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
+  }, []);
+
+  // 滚动或窗口尺寸变化时立即收起侧翼提示，避免浮窗与原缩略图脱节（与 PlotlyThumb 对齐）
+  useEffect(() => {
+    const dismiss = () => {
+      try {
+        instanceRef.current?.dispatchAction?.({ type: "hideTip" });
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener("scroll", dismiss, { capture: true, passive: true });
+    window.addEventListener("resize", dismiss, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+    };
   }, []);
 
   useEffect(() => {

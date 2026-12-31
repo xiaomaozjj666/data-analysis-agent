@@ -27,10 +27,10 @@ PLOTLY_BUNDLE_NAME = "plotly.min.js"
 ECHARTS_BUNDLE_NAME = "echarts.min.js"
 #: ECharts 官方稳定版 CDN，首次生成 echarts 图表时下载到 artifacts_dir，
 #: 后续复用。下载失败时 fallback 到 CDN URL 直接引用（在线场景）。
-ECHARTS_CDN_URL = "https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"
+ECHARTS_CDN_URL = "https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js"
 #: echarts-gl 扩展 bundle（3D 散点等 gl 系列需要），与主 bundle 同目录按需下载。
 ECHARTS_GL_BUNDLE_NAME = "echarts-gl.min.js"
-ECHARTS_GL_CDN_URL = "https://cdn.jsdelivr.net/npm/echarts-gl@2.0.9/dist/echarts-gl.min.js"
+ECHARTS_GL_CDN_URL = "https://cdn.jsdelivr.net/npm/echarts-gl@2.1.0/dist/echarts-gl.min.js"
 
 #: CDN bundle 的机器级共享缓存目录名（位于 runs 根目录下）。
 #: 这些文件对所有会话完全相同，没必要每个会话各下一次——实测每个新会话的

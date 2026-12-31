@@ -1,6 +1,6 @@
 /* ---------- 图表预览模态 ---------- */
-.preview-backdrop { position: fixed; inset: 0; z-index: 210; display: grid; place-items: center; padding: 32px; background: rgba(26, 35, 50, 0.55); backdrop-filter: blur(6px); animation: fade-in var(--duration) var(--ease-out); }
-.preview-panel { width: min(1200px, 96vw); height: min(840px, 92vh); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 72px auto minmax(0, 1fr); overflow: hidden; background: var(--canvas-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); animation: modal-in 0.22s var(--ease-out); }
+.preview-backdrop { position: fixed; inset: 0; z-index: 210; display: grid; place-items: center; padding: 32px; background: rgba(12, 14, 18, 0.58); animation: fade-in var(--duration) var(--ease-out); }
+.preview-panel { width: min(1200px, 96vw); height: min(840px, 92vh); display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 72px auto minmax(0, 1fr); overflow: hidden; contain: layout style paint; background: var(--canvas-subtle); border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); animation: modal-in 0.18s var(--ease-out); }
 .preview-panel > header { min-width: 0; max-width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 22px; background: var(--canvas-default); border-bottom: 1px solid var(--border-muted); }
 .preview-panel > header > div:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; }
 .preview-panel h2 { max-width: 68vw; margin: 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); font-weight: 700; }
@@ -91,6 +91,7 @@
   gap: 8px;
 }
 .preview-frame {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -132,15 +133,18 @@
   border-color: var(--accent-fg);
 }
 
-/* 加载骨架屏（#26）：替代旋转 spinner，用脉冲柱预告图表布局，降低感知延迟。 */
+/* 加载骨架屏（#26）：绝对定位覆盖在 preview-frame 之上，确保 iframe 首帧即按
+   100% 最终高度渲染——消除 onLoad 移除骨架屏时的半屏→全屏跳变及 150ms 后二次重排卡顿。 */
 .preview-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  flex: 1 1 0;
-  min-height: 0;
   gap: 12px;
+  background: var(--canvas-default);
 }
 .skeleton-chart {
   display: flex;

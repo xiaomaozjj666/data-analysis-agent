@@ -9,10 +9,10 @@
 
 /* 图表卡片：紧凑顶栏（序号 + 引擎胶囊 + 勾选框）→ 全幅画布缩略图 → 信息 → 操作。
    SpotlightCard 禁用 3D tilt 与 hover 缩放（零形变、零命中抖动），仅保留柔和光晕与边框高亮。 */
-.chart-card-spotlight { border-radius: var(--radius-lg); will-change: auto; }
+.chart-card-spotlight { border-radius: var(--radius-lg); will-change: auto; scroll-margin-top: 72px; }
 .chart-card-spotlight:hover { box-shadow: var(--shadow-md); }
 .chart-card-spotlight .spotlight-card-content { display: flex; flex-direction: column; height: 100%; }
-.chart-card { display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 14px; overflow: hidden; background: var(--canvas-default); border: 1px solid var(--border-default); border-radius: var(--radius-lg); transition: border-color var(--duration) var(--ease-out); animation: chart-card-in 0.35s var(--ease-out) backwards; }
+.chart-card { display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 14px; overflow: hidden; background: var(--canvas-default); border: 1px solid var(--border-default); border-radius: var(--radius-lg); transition: border-color var(--duration) var(--ease-out); animation: chart-card-in 0.35s var(--ease-out) backwards; scroll-margin-top: 72px; }
 .chart-card:hover { border-color: var(--accent-fg); }
 
 /* 图表卡片交错入场动画：落定后 transform: none，保证 1px SVG/WebGL 线与坐标命中零模糊 */
@@ -106,9 +106,12 @@
 }
 .plotly-thumb-tooltip-title {
   font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .plotly-thumb-tooltip-sub {
   margin-top: 1px;

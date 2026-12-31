@@ -265,6 +265,27 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
     if (!rgb) return 0.5;
     return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
   }
+  function _srgbLin(c) {
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+  function _scaleLumAt(scale, t) {
+    if (!Array.isArray(scale) || !scale.length) return 0.5;
+    if (scale.length === 1) {
+      var single = _hexRgb01(scale[0]) || [0.5, 0.5, 0.5];
+      return 0.2126 * _srgbLin(single[0]) + 0.7152 * _srgbLin(single[1]) + 0.0722 * _srgbLin(single[2]);
+    }
+    var clamped = Math.max(0, Math.min(1, t));
+    var pos = clamped * (scale.length - 1);
+    var lo = Math.floor(pos);
+    var hi = Math.min(scale.length - 1, lo + 1);
+    var frac = pos - lo;
+    var c0 = _hexRgb01(scale[lo]) || [0.5, 0.5, 0.5];
+    var c1 = _hexRgb01(scale[hi]) || c0;
+    var r = _srgbLin(c0[0] + (c1[0] - c0[0]) * frac);
+    var g = _srgbLin(c0[1] + (c1[1] - c0[1]) * frac);
+    var b = _srgbLin(c0[2] + (c1[2] - c0[2]) * frac);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
   function _pickDarkVisualMapScale(lightColors) {
     if (!Array.isArray(lightColors) || lightColors.length < 2) return __SEQ_DARK_JSON__;
     var firstL = _hexLum(lightColors[0]);
@@ -318,20 +339,21 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
   }
 
   // 递归替换系列中的颜色引用（实色/rgba/渐变 colorStops）；
-  // 跳过 data 键：数据项级颜色（如热力图深色格白字）由 Python 预置，不参与主题翻转；
+  // 仅跳过系列顶层的 data 键（不跳过 markLine.data / markPoint.data / markArea.data，
+  // 保证参考线与极值标注文字/线条同步切到暗色高对比度）；
   // 函数（formatter）原样保留引用。
-  function mapNode(node, table, rf, rt) {
+  function mapNode(node, table, rf, rt, skipDataKey) {
     if (typeof node === 'string') return swapColor(node, table, rf, rt);
     if (Array.isArray(node)) {
       var arr = [];
-      for (var i = 0; i < node.length; i++) arr.push(mapNode(node[i], table, rf, rt));
+      for (var i = 0; i < node.length; i++) arr.push(mapNode(node[i], table, rf, rt, false));
       return arr;
     }
     if (node && typeof node === 'object') {
       var out = {};
       for (var k in node) {
         if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
-        out[k] = (k === 'data') ? node[k] : mapNode(node[k], table, rf, rt);
+        out[k] = (skipDataKey && k === 'data') ? node[k] : mapNode(node[k], table, rf, rt, false);
       }
       return out;
     }
@@ -511,25 +533,39 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
           var tbl = colorTable(isDark);
           var rf = isDark ? LR : DR, rt = isDark ? DR : LR;
           update.series = cur.series.map(function(s) {
-            var m = mapNode(s, tbl, rf, rt);
-            // mapNode 跳过 data 键：m.data 是 getOption 深拷贝出的全量
+            var m = mapNode(s, tbl, rf, rt, true);
+            // mapNode 跳过顶层 data 键：m.data 是 getOption 深拷贝出的全量
             // 数据副本。主题翻转只改颜色不改数据，未做数据级映射的系列
             // 把 data 从 update 里剥掉，setOption 合并时保留现场数据——
             // 否则 30 万点散点每次换肤都要把整份数据回灌 setOption（重
             // 建整个系列层，秒级卡顿）。
             var dataMapped = false;
             if (s.type === 'treemap' || s.type === 'sunburst') {
-              // 层级图节点色在 data 树里（mapNode 跳过 data），对 data 单独递归：
+              // 层级图节点色在 data 树里（mapNode 跳过顶层 data），对 data 单独递归：
               // name/value 不在色表中不受影响，只翻节点 itemStyle 颜色
               m.data = s.data.map(function(d) {
                 var node = {};
                 for (var k in d) {
                   if (!Object.prototype.hasOwnProperty.call(d, k)) continue;
                   node[k] = (k === 'itemStyle' || k === 'children')
-                    ? mapNode(d[k], tbl, rf, rt) : d[k];
+                    ? mapNode(d[k], tbl, rf, rt, false) : d[k];
                 }
                 return node;
               });
+              if (s.type === 'sunburst') {
+                // 暗色下旭日图外环为提亮后的粉彩扇区，继承顶层浅白字会发虚，统一用深墨字保障可读性
+                if (isDark) {
+                  m.label = Object.assign({}, m.label || {}, { color: '#141417' });
+                  if (Array.isArray(m.levels)) {
+                    m.levels = m.levels.map(function(lvl, li) {
+                      if (!lvl || typeof lvl !== 'object' || li === 0) return lvl;
+                      var lcopy = Object.assign({}, lvl);
+                      lcopy.label = Object.assign({}, lvl.label || {}, { color: '#141417' });
+                      return lcopy;
+                    });
+                  }
+                }
+              }
               dataMapped = true;
             }
             if (s.type === 'bar' && Array.isArray(s.data)) {
@@ -569,12 +605,17 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
               m.itemStyle.borderColor = isDark ? '#141417' : '#ffffff';
               m.label = m.label || {};
               m.label.color = isDark ? '#e4e4e7' : '#18181b';
-              // 数据项级预置白字（亮色深格）：暗色色板极值格反转为亮色，
-              // 同步翻成深字保证强相关/高值格可读，切回亮色还原白字。
-              // 复制整项再改色：label 里可能还有 show/formatter/position
-              // （密度图的"最密 N 条"峰值标签），只回写 {value,label} 会
-              // 把这些字段一起丢掉，峰值标注切主题后就消失了。
+              // 数据项级预置白字（亮色深格）：在暗色模式下按该格数值在暗色 visualMap
+              // 色带中的实际背景亮度动态择色——仅当暗色格已翻转成高亮度色块（lum >= 0.34，
+              // 如 20% 极值桃红格或 68 高值浅蓝格）才翻成深墨字 #18181b，中低段深褐/深蓝格
+              // 继续保持清晰亮字 #f4f4f5，彻底消除暗色热力图"黑字压暗底"。
               if (Array.isArray(s.data)) {
+                var vm0 = (cur.visualMap && cur.visualMap[0]) || {};
+                var vmMin = typeof vm0.min === 'number' ? vm0.min : 0;
+                var vmMax = typeof vm0.max === 'number' ? vm0.max : 100;
+                var vmSpan = vmMax > vmMin ? (vmMax - vmMin) : 1;
+                var lightVmColors = chart.__vmLightRange && chart.__vmLightRange[0];
+                var darkVmColors = isDark ? _pickDarkVisualMapScale(lightVmColors) : null;
                 m.data = s.data.map(function(d) {
                   if (d && d.label && d.label.color) {
                     var copy = {};
@@ -585,11 +626,16 @@ _ECHARTS_DARK_MODE_SCRIPT = """<script>
                     for (var lk in d.label) {
                       if (Object.prototype.hasOwnProperty.call(d.label, lk)) label[lk] = d.label[lk];
                     }
-                    // 只翻"亮色深格白字"这一种约定（相关性热力图的数据项级预置
-                    // 白字）；密度图峰值标签自带白底深红字（两种主题都可读），
-                    // 颜色必须原样保留，否则会被翻成白/深蓝压在白色标签底上。
+                    // 只处理"亮色深格白字"这一约定；密度图峰值标签自带白底深红字原样保留。
                     if (String(d.label.color).toLowerCase() === '#ffffff') {
-                      label.color = isDark ? '#18181b' : '#ffffff';
+                      if (!isDark) {
+                        label.color = '#ffffff';
+                      } else {
+                        var rawVal = Array.isArray(d.value) ? d.value[d.value.length - 1] : d.value;
+                        var numVal = typeof rawVal === 'number' && !isNaN(rawVal) ? rawVal : vmMax;
+                        var cellLum = _scaleLumAt(darkVmColors, (numVal - vmMin) / vmSpan);
+                        label.color = cellLum >= 0.188 ? '#18181b' : '#f4f4f5';
+                      }
                     }
                     copy.label = label;
                     return copy;

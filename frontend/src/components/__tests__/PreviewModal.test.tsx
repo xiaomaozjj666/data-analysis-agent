@@ -198,4 +198,45 @@ describe("PreviewModal", () => {
     expect(once).toContain("__echartsInstance");
     expect(injectChartClickBridge(once)).toBe(once);
   });
+
+  it("预览头部所有工具栏按钮均具备可访问的 aria-label 与 title 属性", () => {
+    const otherArtifact: Artifact = {
+      ...SAMPLE_ARTIFACT,
+      name: "趋势图_2.html",
+      description: "第二张对比图",
+    };
+    useSessionStore.setState({
+      session: {
+        id: "s1",
+        filename: "sales.csv",
+        preview: [],
+        profile: { row_count: 10, column_count: 2, column_info: [] },
+        artifacts: [SAMPLE_ARTIFACT, otherArtifact],
+        analysis_status: "completed",
+      },
+    });
+    const preview = makePreviewHandle();
+    const { container } = render(
+      <PreviewModal
+        preview={preview}
+        theme="dark"
+        setTheme={vi.fn()}
+        onDownload={vi.fn(async () => {})}
+        onAskAboutChart={vi.fn()}
+      />,
+    );
+
+    const toolbarButtons = Array.from(container.querySelectorAll(".preview-actions > button"));
+    expect(toolbarButtons.length).toBe(7);
+    for (const btn of toolbarButtons) {
+      expect(btn.getAttribute("aria-label")?.trim()).toBeTruthy();
+      expect(btn.getAttribute("title")?.trim()).toBeTruthy();
+    }
+    expect(screen.getByRole("button", { name: "下载图表 HTML" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下载为 PNG 图片" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "对比其他图表" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "编辑图表标题或主色" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "全屏预览" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "关闭预览" })).toBeInTheDocument();
+  });
 });

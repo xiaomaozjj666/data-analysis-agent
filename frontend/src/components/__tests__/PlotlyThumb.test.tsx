@@ -872,14 +872,115 @@ describe("PlotlyThumb component", () => {
     }
   });
 
+  it("暗色模式同步 geo 陆地/海洋/海岸线/国界配色及统一色板 #94a3b3/#6b7a8c/#cbd8e6", () => {
+    // 1. 启用 showland/showocean/showcoastlines/showcountries 时，暗色覆写四项地理配色，亮色不覆写
+    const geoFlagFig = {
+      data: [{ type: "scattergeo", lon: [121.47], lat: [31.23] }],
+      layout: {
+        geo: {
+          bgcolor: "#F4F6F8",
+          showland: true,
+          showocean: true,
+          showcoastlines: true,
+          showcountries: true,
+          landcolor: "#f4f4f5",
+          oceancolor: "#e6f2ff",
+          coastlinecolor: "#a1a1aa",
+          countrycolor: "#d4d4d8",
+        },
+      },
+    };
+    const darkGeo = simplifyPlotlyForThumb(geoFlagFig, true);
+    const darkGeoLayout = darkGeo.layout.geo as Record<string, unknown>;
+    expect(darkGeoLayout.bgcolor).toBe("#111114");
+    expect(darkGeoLayout.landcolor).toBe("#222227");
+    expect(darkGeoLayout.oceancolor).toBe("#141417");
+    expect(darkGeoLayout.coastlinecolor).toBe("#52525b");
+    expect(darkGeoLayout.countrycolor).toBe("#3f3f46");
+
+    // 暗→亮切换不污染原 figure，亮色地理配色无损保留
+    const lightGeo = simplifyPlotlyForThumb(geoFlagFig, false);
+    const lightGeoLayout = lightGeo.layout.geo as Record<string, unknown>;
+    expect(lightGeoLayout.bgcolor).toBe("#F4F6F8");
+    expect(lightGeoLayout.landcolor).toBe("#f4f4f5");
+    expect(lightGeoLayout.oceancolor).toBe("#e6f2ff");
+    expect(lightGeoLayout.coastlinecolor).toBe("#a1a1aa");
+    expect(lightGeoLayout.countrycolor).toBe("#d4d4d8");
+
+    // 2. 仅存在颜色属性键（未显式声明 show* 标志）时暗色同样覆写；全部关闭且无颜色键时不强行注入
+    const implicitKeyGeo = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "choropleth", locations: ["CHN"], z: [1] }],
+        layout: { geo: { landcolor: "#eeeeee", coastlinecolor: "#999999" } },
+      },
+      true,
+    );
+    const impGeo = implicitKeyGeo.layout.geo as Record<string, unknown>;
+    expect(impGeo.landcolor).toBe("#222227");
+    expect(impGeo.coastlinecolor).toBe("#52525b");
+    expect(impGeo.oceancolor).toBeUndefined();
+    expect(impGeo.countrycolor).toBeUndefined();
+
+    const minimalGeo = simplifyPlotlyForThumb(
+      {
+        data: [{ type: "scattergeo", lon: [121.47], lat: [31.23] }],
+        layout: { geo: { showland: false, showocean: false, showcoastlines: false, showcountries: false } },
+      },
+      true,
+    );
+    const minGeo = minimalGeo.layout.geo as Record<string, unknown>;
+    expect(minGeo.landcolor).toBeUndefined();
+    expect(minGeo.oceancolor).toBeUndefined();
+    expect(minGeo.coastlinecolor).toBeUndefined();
+    expect(minGeo.countrycolor).toBeUndefined();
+
+    // 3. 统一色板暗色双射：#94a3b3 -> #5b697b，#6b7a8c -> #7e8fa3，#cbd8e6 -> #3b4758（风玫瑰平静层/次级柱）
+    const paletteFig = {
+      data: [
+        { type: "barpolar", r: [10], theta: ["东亚"], marker: { color: "#CBD8E6" } },
+        { type: "bar", x: ["H1"], y: [100], marker: { color: "#94A3B3" } },
+        { type: "scatter", mode: "lines", x: [1, 2], y: [3, 4], line: { color: "#6B7A8C" } },
+      ],
+      layout: {
+        colorway: ["#6B7A8C", "#94A3B3", "#CBD8E6"],
+      },
+    };
+    const darkPal = simplifyPlotlyForThumb(paletteFig, true);
+    const [windTrace, silverBar, slateLine] = darkPal.data as Array<Record<string, unknown>>;
+    expect((windTrace.marker as { color: string }).color).toBe("#3b4758");
+    expect((silverBar.marker as { color: string }).color).toBe("#5b697b");
+    expect((slateLine.line as { color: string }).color).toBe("#7e8fa3");
+    expect(darkPal.layout.colorway).toEqual(["#7e8fa3", "#5b697b", "#3b4758"]);
+
+    const lightPal = simplifyPlotlyForThumb(paletteFig, false);
+    expect(((lightPal.data[0] as Record<string, unknown>).marker as { color: string }).color).toBe("#CBD8E6");
+    expect(lightPal.layout.colorway).toEqual(["#6B7A8C", "#94A3B3", "#CBD8E6"]);
+  });
+
   it("suppresses Plotly native .hoverlayer and 3D .hovertext in thumbnail preview CSS only", () => {
-    const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../styles/artifacts.css");
-    const css = readFileSync(cssPath, "utf8");
-    expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*visibility:\s*hidden\s*!important/);
-    expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*opacity:\s*0\s*!important/);
-    expect(css).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*pointer-events:\s*none\s*!important/);
-    expect(css).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*visibility:\s*hidden\s*!important/);
-    expect(css).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*opacity:\s*0\s*!important/);
-    expect(css).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*pointer-events:\s*none\s*!important/);
+    const baseDir = path.dirname(fileURLToPath(import.meta.url));
+    const artifactsCss = readFileSync(path.resolve(baseDir, "../../styles/artifacts.css"), "utf8");
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*visibility:\s*hidden\s*!important/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*opacity:\s*0\s*!important/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hoverlayer\s*\{[^}]*pointer-events:\s*none\s*!important/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*visibility:\s*hidden\s*!important/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*opacity:\s*0\s*!important/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb\s+\.hovertext\s*\{[^}]*pointer-events:\s*none\s*!important/);
+    // 锚点滚动留白与侧翼提示卡标题 2 行折行防截断
+    expect(artifactsCss).toMatch(/\.chart-card-spotlight\s*\{[^}]*scroll-margin-top:\s*72px/);
+    expect(artifactsCss).toMatch(/\.chart-card\s*\{[^}]*scroll-margin-top:\s*72px/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb-tooltip-title\s*\{[^}]*-webkit-line-clamp:\s*2/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb-tooltip-title\s*\{[^}]*white-space:\s*normal/);
+    expect(artifactsCss).toMatch(/\.plotly-thumb-tooltip-title\s*\{[^}]*overflow-wrap:\s*anywhere/);
+
+    // 移动端抽屉数据集标题弹性收缩 + 省略号截断，避免 GlareHover grid 隐式列撑破 280px 抽屉导致右边框硬裁切
+    const sidebarCss = readFileSync(path.resolve(baseDir, "../../styles/sidebar.css"), "utf8");
+    expect(sidebarCss).toMatch(/\.sidebar-glare\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    expect(sidebarCss).toMatch(
+      /\.dataset-button\s*\{[^}]*min-width:\s*0[^}]*max-width:\s*100%[^}]*overflow:\s*hidden/,
+    );
+    expect(sidebarCss).toMatch(
+      /\.dataset-button\s+span\s*\{[^}]*flex:\s*1\s+1\s+0[^}]*min-width:\s*0[^}]*overflow:\s*hidden/,
+    );
   });
 });
