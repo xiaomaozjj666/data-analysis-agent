@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import re
 import threading
 from pathlib import Path
@@ -17,7 +19,14 @@ from data_agent.workspace import (
     ECHARTS_GL_BUNDLE_NAME,
     ECHARTS_GL_CDN_URL,
     PLOTLY_BUNDLE_NAME,
+    shared_bundle_path,
 )
+
+#: 允许通过 ``GET /chart-bundles/{filename}`` 静态分发的公共图表库白名单。
+_CHART_BUNDLE_ALLOWLIST: frozenset[str] = frozenset(
+    {PLOTLY_BUNDLE_NAME, ECHARTS_BUNDLE_NAME, ECHARTS_GL_BUNDLE_NAME}
+)
+_REPO_ROOT = Path(__file__).resolve().parents[4]
 
 _PLOTLY_TAG_PATTERN = re.compile(
     r"<script[^>]*src=['\"](?:https?://cdn\.plot\.ly/plotly[^'\"]*|plotly\.min\.js)['\"][^>]*>\s*</script>",
@@ -43,6 +52,123 @@ _ECHARTS_GL_TAG_PATTERN = re.compile(
 _BUNDLE_TEXT_CACHE: dict[tuple[str, int], str] = {}
 _BUNDLE_CACHE_MAX = 6
 _BUNDLE_CACHE_LOCK = threading.Lock()
+_BUNDLE_VERSION_CACHE: dict[tuple[str, int, int], str] = {}
+_BUNDLE_GZIP_CACHE: dict[tuple[str, int, int], bytes] = {}
+_BUNDLE_GZIP_LEVEL = 5
+
+
+def _resolve_chart_bundle_path(filename: str, runs_root: Path | None = None) -> Path | None:
+    """将白名单内的图表库名解析为本地磁盘路径（不返回任何用户会话文件）。"""
+    if filename not in _CHART_BUNDLE_ALLOWLIST:
+        return None
+    candidates: list[Path] = []
+    if filename == PLOTLY_BUNDLE_NAME:
+        try:
+            import plotly
+
+            candidates.append(Path(plotly.__file__).parent / "package_data" / PLOTLY_BUNDLE_NAME)
+        except Exception:  # noqa: BLE001
+            pass
+        if runs_root is not None:
+            candidates.append(shared_bundle_path(runs_root, PLOTLY_BUNDLE_NAME))
+    else:
+        if runs_root is not None:
+            candidates.append(shared_bundle_path(runs_root, filename))
+        pkg_dir = "echarts-gl" if filename == ECHARTS_GL_BUNDLE_NAME else "echarts"
+        candidates.append(_REPO_ROOT / "frontend" / "node_modules" / pkg_dir / "dist" / filename)
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 1024:
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _bundle_version_tag(path: Path) -> str:
+    """基于文件内容 SHA-256 前 12 位生成版本指纹，供 immutable 长缓存与 ETag 使用。"""
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _BUNDLE_CACHE_LOCK:
+        cached = _BUNDLE_VERSION_CACHE.get(key)
+    if cached is not None:
+        return cached
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    with _BUNDLE_CACHE_LOCK:
+        if len(_BUNDLE_VERSION_CACHE) >= _BUNDLE_CACHE_MAX * 2:
+            _BUNDLE_VERSION_CACHE.clear()
+        _BUNDLE_VERSION_CACHE[key] = digest
+    return digest
+
+
+def _read_bundle_gzip_cached(path: Path) -> bytes | None:
+    """返回预压缩的 gzip bundle 字节，避免冷启动或高频请求反复压缩 ~4.5MB JS。"""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _BUNDLE_CACHE_LOCK:
+        cached = _BUNDLE_GZIP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        gz = gzip.compress(path.read_bytes(), compresslevel=_BUNDLE_GZIP_LEVEL)
+    except OSError:
+        return None
+    with _BUNDLE_CACHE_LOCK:
+        if len(_BUNDLE_GZIP_CACHE) >= _BUNDLE_CACHE_MAX:
+            _BUNDLE_GZIP_CACHE.pop(next(iter(_BUNDLE_GZIP_CACHE)), None)
+        _BUNDLE_GZIP_CACHE[key] = gz
+    return gz
+
+
+def _rewrite_bundles_to_external(
+    record: SessionRecord,
+    html_text: str,
+    *,
+    bundle_origin: str,
+    runs_root: Path,
+) -> str:
+    """将预览 HTML 中的图表库引用改写为可永久缓存的 ``/chart-bundles/`` 绝对地址。
+
+    仅当对应库文件确实可由 ``/chart-bundles/{name}`` 提供时才改写；否则自动回退到
+    原内联路径，确保任何环境下都不会产生 404。
+    """
+    if _PLOTLY_TAG_PATTERN.search(html_text):
+        plotly_path = _resolve_chart_bundle_path(PLOTLY_BUNDLE_NAME, runs_root)
+        if plotly_path is not None:
+            ver = _bundle_version_tag(plotly_path)
+            url = f"{bundle_origin}/chart-bundles/{PLOTLY_BUNDLE_NAME}?v={ver}"
+            html_text = _PLOTLY_TAG_PATTERN.sub(
+                lambda _m: f'<script src="{url}"></script>', html_text, count=1
+            )
+        else:
+            html_text = _inline_plotly_bundle(record, html_text)
+
+    if _ECHARTS_GL_TAG_PATTERN.search(html_text):
+        gl_path = _resolve_chart_bundle_path(ECHARTS_GL_BUNDLE_NAME, runs_root)
+        if gl_path is not None:
+            ver = _bundle_version_tag(gl_path)
+            url = f"{bundle_origin}/chart-bundles/{ECHARTS_GL_BUNDLE_NAME}?v={ver}"
+            html_text = _ECHARTS_GL_TAG_PATTERN.sub(
+                lambda _m: f'<script src="{url}"></script>', html_text, count=1
+            )
+        else:
+            html_text = _inline_echarts_gl_bundle(record, html_text)
+
+    if _ECHARTS_TAG_PATTERN.search(html_text):
+        ec_path = _resolve_chart_bundle_path(ECHARTS_BUNDLE_NAME, runs_root)
+        if ec_path is not None:
+            ver = _bundle_version_tag(ec_path)
+            url = f"{bundle_origin}/chart-bundles/{ECHARTS_BUNDLE_NAME}?v={ver}"
+            html_text = _ECHARTS_TAG_PATTERN.sub(
+                lambda _m: f'<script src="{url}"></script>', html_text, count=1
+            )
+        else:
+            html_text = _inline_echarts_bundle(record, html_text)
+
+    return html_text
 
 
 def _read_bundle_cached(path: Path) -> str | None:

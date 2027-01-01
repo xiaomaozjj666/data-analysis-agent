@@ -117,9 +117,12 @@
   margin-top: 1px;
   font-size: 10px;
   color: #52525b;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 [data-theme="dark"] .plotly-thumb-tooltip-sub {
   color: #a1a1aa;

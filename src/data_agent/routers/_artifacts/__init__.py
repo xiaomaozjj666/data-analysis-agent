@@ -9,13 +9,18 @@ from __future__ import annotations
 from .bundle import (
     _BUNDLE_CACHE_MAX,
     _BUNDLE_TEXT_CACHE,
+    _CHART_BUNDLE_ALLOWLIST,
     _ECHARTS_GL_TAG_PATTERN,
     _ECHARTS_TAG_PATTERN,
     _PLOTLY_TAG_PATTERN,
+    _bundle_version_tag,
     _inline_echarts_bundle,
     _inline_echarts_gl_bundle,
     _inline_plotly_bundle,
     _read_bundle_cached,
+    _read_bundle_gzip_cached,
+    _resolve_chart_bundle_path,
+    _rewrite_bundles_to_external,
 )
 from .cache import (
     _PREVIEW_CSP,
@@ -53,6 +58,7 @@ from .repair import (
 __all__ = [
     "_BUNDLE_CACHE_MAX",
     "_BUNDLE_TEXT_CACHE",
+    "_CHART_BUNDLE_ALLOWLIST",
     "_ECHARTS_GL_TAG_PATTERN",
     "_ECHARTS_TAG_PATTERN",
     "_GL_REFRESH_FIX_MARKER",
@@ -68,6 +74,7 @@ __all__ = [
     "_PREVIEW_PREPARED_CACHE_MAX",
     "_PREVIEW_PREPARED_CACHE_SKIP_BYTES",
     "_PREVIEW_TEXT_CANDIDATES",
+    "_bundle_version_tag",
     "_get_prepared_preview",
     "_get_prepared_preview_gzip",
     "_harden_preview_document",
@@ -82,8 +89,11 @@ __all__ = [
     "_preview_etag",
     "_put_prepared_preview",
     "_read_bundle_cached",
+    "_read_bundle_gzip_cached",
     "_read_utf8_robust",
     "_repair_legacy_gl_refresh_script",
     "_repair_legacy_plotly_theme_keys",
     "_repair_unterminated_plotly_script",
+    "_resolve_chart_bundle_path",
+    "_rewrite_bundles_to_external",
 ]

@@ -4,6 +4,12 @@ import { api, describeApiError, fetchWithRetry } from "../utils/api";
 import { PREVIEW_CACHE_MAX } from "../constants";
 import type { Artifact, Session } from "../types";
 
+/** 为在线预览请求附加 external_bundles=1，复用浏览器永久缓存的 /chart-bundles/ JS 库与 V8 字节码缓存。 */
+export function buildPreviewRequestUrl(previewUrl: string): string {
+  const sep = previewUrl.includes("?") ? "&" : "?";
+  return `${previewUrl}${sep}external_bundles=1`;
+}
+
 // 编辑请求体构造：颜色只在用户主动修改过色块时才随请求发送。图表
 // 生成时按分类分配多色（如按品类着色的每组一个颜色），编辑表单的
 // 色块默认值是品牌单色——若"只改标题"也把默认色发给后端，后端会
@@ -285,7 +291,7 @@ function useArtifactPreview(): UseArtifactPreviewResult {
       // 使用 fetchWithRetry：20s 单次超时覆盖建连与大体积 HTML 正文读取，偶发卡死或
       // 反代 502/503/504 时自动在新连接上重试 2 次。
       const fetched = await fetchWithRetry(
-        item.preview_url,
+        buildPreviewRequestUrl(item.preview_url),
         {
           headers: cached?.etag ? { "If-None-Match": cached.etag } : undefined,
           signal: controller.signal,
@@ -434,7 +440,7 @@ function useArtifactPreview(): UseArtifactPreviewResult {
     const cached = previewCacheRef.current.get(cacheKey);
     try {
       const fetched = await fetchWithRetry(
-        item.preview_url,
+        buildPreviewRequestUrl(item.preview_url),
         {
           headers: cached?.etag ? { "If-None-Match": cached.etag } : undefined,
           signal: controller.signal,

@@ -557,10 +557,17 @@ function buildSankeyTooltip(pt: PlotlyHoverPoint): PlotlyTooltipContent | null {
   if (source && target) {
     const srcLabel = formatScalar(source.label) || "起点";
     const dstLabel = formatScalar(target.label) || "终点";
+    const combined = `${srcLabel} → ${dstLabel}`;
+    const rows = value ? [{ label: "流量", value }] : [];
+    // 短流向单行呈现；长流向（如带金额后缀的供应链节点）拆分到 title + subtitle，避免 30 字截断。
+    if (combined.length <= 24) {
+      return { title: combined, color, rows };
+    }
     return {
-      title: truncateText(`${srcLabel} → ${dstLabel}`, 30),
+      title: srcLabel,
+      subtitle: `→ ${dstLabel}`,
       color,
-      rows: value ? [{ label: "流量", value }] : [],
+      rows,
     };
   }
   const label = formatScalar(pt.label) || getTraceName(pt);

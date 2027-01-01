@@ -377,6 +377,25 @@ describe("plotlyThumbTooltip.buildPlotlyThumbTooltip - all Plotly trace types", 
       rows: [{ label: "流量", value: "688" }],
     });
 
+    const longSankeyLink = buildPlotlyThumbTooltip({
+      points: [
+        {
+          curveNumber: 0,
+          source: { label: "亚太营收 · $1,363M" },
+          target: { label: "全球整车营收 · $2,739M" },
+          value: 1363,
+          color: "rgba(43,91,132,0.32)",
+          trace: { type: "sankey" },
+        },
+      ],
+    });
+    expect(longSankeyLink).toEqual({
+      title: "亚太营收 · $1,363M",
+      subtitle: "→ 全球整车营收 · $2,739M",
+      color: "rgba(43,91,132,0.32)",
+      rows: [{ label: "流量", value: "1,363" }],
+    });
+
     const funnel = buildPlotlyThumbTooltip({
       points: [
         {

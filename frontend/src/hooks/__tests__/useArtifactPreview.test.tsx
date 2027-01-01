@@ -16,6 +16,7 @@ vi.mock("../../utils/api", async (importOriginal) => {
 });
 
 import useArtifactPreview, {
+  buildPreviewRequestUrl,
   isValidPreviewHtml,
   preparePreviewHtml,
 } from "../useArtifactPreview";
@@ -129,7 +130,8 @@ describe("useArtifactPreview 打开预览", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(`${API_URL}${item.preview_url}`);
+    expect(url).toBe(`${API_URL}${buildPreviewRequestUrl(item.preview_url!)}`);
+    expect(url).toContain("external_bundles=1");
     // 首次没有缓存，不应带 If-None-Match
     expect(init.headers).not.toHaveProperty("If-None-Match");
 

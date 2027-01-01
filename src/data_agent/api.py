@@ -240,7 +240,7 @@ frontend_dist = _resolve_frontend_dist()
 # 4. handler 运行时读取模块级 frontend_dist，测试 monkeypatch 替换 dist 立即生效。
 @app.get("/{full_path:path}", include_in_schema=False)
 def frontend_app(full_path: str) -> Response:
-    if full_path.startswith(("api/", "docs", "redoc", "openapi.json")):
+    if full_path.startswith(("api/", "chart-bundles/", "docs", "redoc", "openapi.json")):
         raise HTTPException(status_code=404, detail="Not found")
     dist = frontend_dist  # 请求时取值，支持测试 monkeypatch 覆盖
     if not dist.is_dir():

@@ -30,9 +30,20 @@ _PREVIEW_CSP = (
 )
 
 
-def _harden_preview_document(html_text: str) -> str:
+def _build_preview_csp(extra_script_src: str | None = None) -> str:
+    if not extra_script_src:
+        return _PREVIEW_CSP
+    return _PREVIEW_CSP.replace(
+        "script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net;",
+        f"script-src 'unsafe-inline' 'unsafe-eval' {extra_script_src} https://cdn.jsdelivr.net;",
+        1,
+    )
+
+
+def _harden_preview_document(html_text: str, *, extra_script_src: str | None = None) -> str:
     """Confine generated chart HTML to a script-only, offline document."""
-    meta = f'<meta http-equiv="Content-Security-Policy" content="{_PREVIEW_CSP}">'
+    csp = _build_preview_csp(extra_script_src)
+    meta = f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
     head_pattern = re.compile(r"<head(?:\s[^>]*)?>", flags=re.IGNORECASE)
     if head_pattern.search(html_text):
         return head_pattern.sub(lambda match: f"{match.group(0)}{meta}", html_text, count=1)
@@ -49,29 +60,30 @@ def _harden_preview_document(html_text: str) -> str:
     return f"<!doctype html><html><head>{meta}</head><body>{html_text}</body></html>"
 
 
-def _preview_etag(path: Path) -> str:
-    """基于文件纳秒级 mtime + size 生成 ETag，1 秒内改写同样立即失效。"""
+def _preview_etag(path: Path, *, variant: str = "") -> str:
+    """基于文件纳秒级 mtime + size（及可选变体）生成 ETag，1 秒内改写同样立即失效。"""
     st = path.stat()
-    return f'"{st.st_mtime_ns}:{st.st_size}"'
+    suffix = f":{variant}" if variant else ""
+    return f'"{st.st_mtime_ns}:{st.st_size}{suffix}"'
 
 
 #: 预览文档准备结果缓存：preview 每次命中 200 都要重读产物文件、跑三段
 #: 注入修复链、内联 ~4.8MB 图表库（几十 MB 字符串拼接），热路径上纯属
-#: 重复劳动。按（路径, mtime_ns, size）缓存准备完成的文档，文件重写即
+#: 重复劳动。按（路径, mtime_ns, size, variant）缓存准备完成的文档，文件重写即
 #: 自然失配。只缓存中小文档（大数据图表的嵌入降采样后本就 ≤ 数 MB），
 #: 防止内存膨胀；ETag 仍基于磁盘文件，缓存不影响新鲜度语义。
-_PREVIEW_PREPARED_CACHE_MAX = 4
+_PREVIEW_PREPARED_CACHE_MAX = 8
 _PREVIEW_PREPARED_CACHE_SKIP_BYTES = 24 * 1024 * 1024
 _PREVIEW_GZIP_LEVEL = 5
-_prepared_previews: OrderedDict[tuple[str, int, int], str] = OrderedDict()
-_prepared_previews_gzip: OrderedDict[tuple[str, int, int], bytes] = OrderedDict()
+_prepared_previews: OrderedDict[tuple[str, int, int, str], str] = OrderedDict()
+_prepared_previews_gzip: OrderedDict[tuple[str, int, int, str], bytes] = OrderedDict()
 _prepared_previews_lock = threading.Lock()
 
 
-def _get_prepared_preview(path: Path) -> str | None:
+def _get_prepared_preview(path: Path, *, variant: str = "") -> str | None:
     """命中返回准备好的文档文本，未命中返回 None。"""
     st = path.stat()
-    key = (str(path), st.st_mtime_ns, st.st_size)
+    key = (str(path), st.st_mtime_ns, st.st_size, variant)
     with _prepared_previews_lock:
         cached = _prepared_previews.get(key)
         if cached is not None:
@@ -79,10 +91,10 @@ def _get_prepared_preview(path: Path) -> str | None:
         return cached
 
 
-def _get_prepared_preview_gzip(path: Path) -> bytes | None:
+def _get_prepared_preview_gzip(path: Path, *, variant: str = "") -> bytes | None:
     """命中返回已预压缩的 gzip 字节，避免 GZipMiddleware 在热路径反复压缩 ~4.8MB 文档。"""
     st = path.stat()
-    key = (str(path), st.st_mtime_ns, st.st_size)
+    key = (str(path), st.st_mtime_ns, st.st_size, variant)
     with _prepared_previews_lock:
         gz = _prepared_previews_gzip.get(key)
         if gz is not None:
@@ -103,12 +115,12 @@ def _get_prepared_preview_gzip(path: Path) -> bytes | None:
 
 
 def _put_prepared_preview(
-    path: Path, html_text: str, *, gzipped: bytes | None = None
+    path: Path, html_text: str, *, gzipped: bytes | None = None, variant: str = ""
 ) -> None:
     st = path.stat()
     if st.st_size > _PREVIEW_PREPARED_CACHE_SKIP_BYTES:
         return
-    key = (str(path), st.st_mtime_ns, st.st_size)
+    key = (str(path), st.st_mtime_ns, st.st_size, variant)
     with _prepared_previews_lock:
         _prepared_previews[key] = html_text
         _prepared_previews.move_to_end(key)

@@ -15,6 +15,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 from email.utils import formatdate
 from pathlib import Path
 from typing import Any
@@ -39,8 +40,10 @@ from data_agent.workspace import _atomic_write_text
 from ._artifacts import (  # noqa: F401
     _BUNDLE_CACHE_MAX,
     _BUNDLE_TEXT_CACHE,
+    _CHART_BUNDLE_ALLOWLIST,
     _PREVIEW_GZIP_LEVEL,
     _PREVIEW_TEXT_CANDIDATES,
+    _bundle_version_tag,
     _get_prepared_preview,
     _get_prepared_preview_gzip,
     _harden_preview_document,
@@ -53,13 +56,83 @@ from ._artifacts import (  # noqa: F401
     _preview_etag,
     _put_prepared_preview,
     _read_bundle_cached,
+    _read_bundle_gzip_cached,
     _read_utf8_robust,
     _repair_legacy_gl_refresh_script,
     _repair_legacy_plotly_theme_keys,
     _repair_unterminated_plotly_script,
+    _resolve_chart_bundle_path,
+    _rewrite_bundles_to_external,
 )
 
 router = APIRouter()
+
+_SAFE_HOST_RE = re.compile(r"^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9._-]+)(?::\d{1,5})?$")
+
+
+def _resolve_bundle_origin(request: Request) -> str | None:
+    """从受信任代理头或 Host 构造安全的 ``scheme://host``，用于外链图表库与 CSP。"""
+    raw_host = (
+        (request.headers.get("x-forwarded-host") or request.headers.get("host") or "")
+        .split(",")[0]
+        .strip()
+    )
+    if not raw_host or not _SAFE_HOST_RE.fullmatch(raw_host):
+        return None
+    raw_proto = (
+        (request.headers.get("x-forwarded-proto") or request.url.scheme or "http")
+        .split(",")[0]
+        .strip()
+        .lower()
+    )
+    proto = "https" if raw_proto == "https" else "http"
+    return f"{proto}://{raw_host}"
+
+
+@router.get("/chart-bundles/{filename}", include_in_schema=False)
+def get_chart_bundle(filename: str, request: Request) -> Response:
+    """提供白名单内的公共图表 JS 库（plotly / echarts / echarts-gl）。
+
+    供 ``sandbox="allow-scripts"`` 预览 iframe 以绝对 URL 加载，使浏览器 HTTP 缓存与
+    V8 字节码缓存可跨全部图表复用（单张图表预览体积从 ~1.4MB gzip 降至 ~8KB）。
+    仅放行 3 个固定开源库，不触及任何会话或用户数据。
+    """
+    if filename not in _CHART_BUNDLE_ALLOWLIST:
+        raise HTTPException(status_code=404, detail="Chart bundle not found.")
+    from data_agent import api
+
+    bundle_path = _resolve_chart_bundle_path(filename, api.registry.runs_dir)
+    if bundle_path is None:
+        raise HTTPException(status_code=404, detail="Chart bundle unavailable.")
+    ver = _bundle_version_tag(bundle_path)
+    etag = f'"{ver}"'
+    is_versioned = request.query_params.get("v") == ver
+    cache_control = (
+        "public, max-age=31536000, immutable" if is_versioned else "public, max-age=86400"
+    )
+    common_headers = {
+        "Cache-Control": cache_control,
+        "ETag": etag,
+        "Access-Control-Allow-Origin": "*",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Vary": "Accept-Encoding",
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=common_headers)
+    wants_gzip = "gzip" in request.headers.get("accept-encoding", "").lower()
+    if wants_gzip:
+        gz = _read_bundle_gzip_cached(bundle_path)
+        if gz is not None:
+            return Response(
+                content=gz,
+                media_type="application/javascript; charset=utf-8",
+                headers={**common_headers, "Content-Encoding": "gzip"},
+            )
+    return FileResponse(
+        bundle_path,
+        media_type="application/javascript; charset=utf-8",
+        headers=common_headers,
+    )
 
 
 @router.post("/api/sessions/{session_id}/artifacts/rescan")
@@ -153,11 +226,18 @@ def export_dashboard(session_id: str) -> Response:
 
 
 @router.get("/api/sessions/{session_id}/artifacts/{filename}/preview")
-def preview_artifact(session_id: str, filename: str, request: Request) -> Response:
+def preview_artifact(
+    session_id: str,
+    filename: str,
+    request: Request,
+    external_bundles: bool = False,
+) -> Response:
     record, path = _artifact_file(session_id, filename)
     if path.suffix.lower() != ".html":
         raise HTTPException(status_code=415, detail="该产物不支持在线预览。")
-    etag = _preview_etag(path)
+    bundle_origin = _resolve_bundle_origin(request) if external_bundles else None
+    variant = f"ext:{bundle_origin}" if bundle_origin else ""
+    etag = _preview_etag(path, variant=variant)
     preview_frame_headers = {
         "X-Frame-Options": "SAMEORIGIN",
         "Content-Security-Policy": "frame-ancestors 'self'",
@@ -172,7 +252,7 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
     # 准备结果缓存命中：文件未变时直接复用上次注入/修复完成的文档（及预压缩
     # gzip 字节），省去重读文件 + 注入 + 内联 bundle + 反复 gzip ~4.8MB 的开销。
     if wants_gzip:
-        cached_gz = _get_prepared_preview_gzip(path)
+        cached_gz = _get_prepared_preview_gzip(path, variant=variant)
         if cached_gz is not None:
             return Response(
                 content=cached_gz,
@@ -187,7 +267,7 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
                 },
             )
     else:
-        cached_html = _get_prepared_preview(path)
+        cached_html = _get_prepared_preview(path, variant=variant)
         if cached_html is not None:
             return Response(
                 content=cached_html,
@@ -213,15 +293,25 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
     html_text = _inject_legend_anchor_fix(html_text)
     html_text = _inject_modebar_i18n(html_text)
     html_text = _inject_gl_refresh_fix(html_text)
-    html_text = _inline_plotly_bundle(record, html_text)
-    # gl 扩展先内联：其标签更具体，先处理可避免主 bundle 正则的 CDN
-    # 分支（https?://...echarts....js）误吞 echarts-gl 的 CDN 引用。
-    html_text = _inline_echarts_gl_bundle(record, html_text)
-    html_text = _inline_echarts_bundle(record, html_text)
-    html_text = _harden_preview_document(html_text)
+    if bundle_origin:
+        from data_agent import api
+
+        html_text = _rewrite_bundles_to_external(
+            record, html_text, bundle_origin=bundle_origin, runs_root=api.registry.runs_dir
+        )
+        html_text = _harden_preview_document(
+            html_text, extra_script_src=f"{bundle_origin}/chart-bundles/"
+        )
+    else:
+        html_text = _inline_plotly_bundle(record, html_text)
+        # gl 扩展先内联：其标签更具体，先处理可避免主 bundle 正则的 CDN
+        # 分支（https?://...echarts....js）误吞 echarts-gl 的 CDN 引用。
+        html_text = _inline_echarts_gl_bundle(record, html_text)
+        html_text = _inline_echarts_bundle(record, html_text)
+        html_text = _harden_preview_document(html_text)
     if wants_gzip:
         gz_bytes = gzip.compress(html_text.encode("utf-8"), compresslevel=_PREVIEW_GZIP_LEVEL)
-        _put_prepared_preview(path, html_text, gzipped=gz_bytes)
+        _put_prepared_preview(path, html_text, gzipped=gz_bytes, variant=variant)
         return Response(
             content=gz_bytes,
             media_type="text/html; charset=utf-8",
@@ -234,7 +324,7 @@ def preview_artifact(session_id: str, filename: str, request: Request) -> Respon
                 **preview_frame_headers,
             },
         )
-    _put_prepared_preview(path, html_text)
+    _put_prepared_preview(path, html_text, variant=variant)
     return Response(
         content=html_text,
         media_type="text/html",
